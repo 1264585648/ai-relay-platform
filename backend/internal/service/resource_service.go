@@ -20,6 +20,7 @@ type ResourceService struct {
 	cfg       *config.Config
 	registry  *adapter.Registry
 	routerSvc *RouterService
+	probe     *CredentialProbe
 }
 
 func NewResourceService(db *gorm.DB, cfg *config.Config, registry *adapter.Registry, routerSvc *RouterService) *ResourceService {
@@ -28,12 +29,14 @@ func NewResourceService(db *gorm.DB, cfg *config.Config, registry *adapter.Regis
 		cfg:       cfg,
 		registry:  registry,
 		routerSvc: routerSvc,
+		probe:     NewCredentialProbe(cfg),
 	}
 }
 
 type SubmitResourceReq struct {
 	ResourceType     string  `json:"resource_type" binding:"required"`
 	Credential       string  `json:"credential" binding:"required,min=8"`
+	CredentialFileName string `json:"credential_file_name"`
 	DeclaredQuotaUSD float64 `json:"declared_quota_usd"`
 	Tier             string  `json:"tier"`
 	TPM              int     `json:"tpm"`
@@ -77,6 +80,10 @@ func (s *ResourceService) Submit(ctx context.Context, user *model.User, req Subm
 	if dup > 0 {
 		return nil, errors.New("该 Key 或账号已在平台提交过，禁止重复上号")
 	}
+	probeResult := s.probe.Probe(ctx, req.ResourceType, rawCred, strings.TrimSpace(req.ProxyURL))
+	if !probeResult.Valid {
+		return nil, errors.New(probeResult.StatusMessage)
+	}
 
 	encPayload, err := crypto.EncryptAESGCM(s.cfg.MasterEncryptKey, rawCred)
 	if err != nil {
@@ -116,6 +123,9 @@ func (s *ResourceService) Submit(ctx context.Context, user *model.User, req Subm
 		upMethod = "direct"
 	}
 	tier := req.Tier
+	if probeResult.Tier != "" {
+		tier = probeResult.Tier
+	}
 	if tier == "" {
 		if category == "api_key" {
 			tier = "Tier3"
@@ -148,7 +158,8 @@ func (s *ResourceService) Submit(ctx context.Context, user *model.User, req Subm
 		Category:         category,
 		MaskedCredential: crypto.MaskSecret(rawCred),
 		FingerprintHash:  fp,
-		EncryptedPayload: encPayload,
+		EncryptedPayload:   encPayload,
+		CredentialFileName: strings.TrimSpace(req.CredentialFileName),
 		DeclaredQuotaUSD: quota,
 		Tier:             tier,
 		TPM:              tpm,
@@ -161,7 +172,7 @@ func (s *ResourceService) Submit(ctx context.Context, user *model.User, req Subm
 		UpstreamMethod:   upMethod,
 		Remark:           req.Remark,
 		Status:           model.ResStatusIdlePool,
-		StatusMessage:    "验活通过，已进入待分配资源池",
+		StatusMessage:    probeResult.StatusMessage + "，已进入待分配资源池",
 	}
 	if err := s.db.Create(&res).Error; err != nil {
 		return nil, err
@@ -219,7 +230,11 @@ func (s *ResourceService) SubmitBatch(ctx context.Context, user *model.User, bas
 }
 
 func (s *ResourceService) DispatchResource(ctx context.Context, res *model.Resource) error {
-	candidate, err := s.routerSvc.SelectBestUpstream(res.ResourceType)
+	return s.dispatchResource(ctx, res, nil)
+}
+
+func (s *ResourceService) dispatchResource(ctx context.Context, res *model.Resource, excludedUpstreamID *uint) error {
+	candidate, err := s.routerSvc.SelectBestUpstreamExcluding(res.ResourceType, excludedUpstreamID)
 	if err != nil {
 		return err
 	}
@@ -252,6 +267,7 @@ func (s *ResourceService) DispatchResource(ctx context.Context, res *model.Resou
 		ResourceType:     res.ResourceType,
 		Category:         res.Category,
 		CredentialToPush: credToPush,
+		CredentialFileName: res.CredentialFileName,
 		DeclaredQuotaUSD: res.DeclaredQuotaUSD,
 		Tier:             res.Tier,
 		TPM:              res.TPM,
@@ -301,6 +317,55 @@ func (s *ResourceService) DispatchResource(ctx context.Context, res *model.Resou
 			Reason:       candidate.Reason,
 		}).Error
 	})
+}
+
+// RerouteResource recalls a running resource, preserves its historical
+// consumption and dispatches it to the next eligible upstream.
+func (s *ResourceService) RerouteResource(ctx context.Context, resID uint, reason string) error {
+	var res model.Resource
+	if err := s.db.First(&res, resID).Error; err != nil {
+		return err
+	}
+	oldUpstreamID := res.CurrentUpstreamID
+	if oldUpstreamID != nil && res.UpstreamChannelID != "" {
+		var up model.Upstream
+		if err := s.db.First(&up, *oldUpstreamID).Error; err == nil {
+			if adp, err := s.registry.Get(up.AdapterType); err == nil {
+				upCred, _ := crypto.DecryptAESGCM(s.cfg.MasterEncryptKey, up.EncryptedCredential)
+				_ = adp.RecallResource(ctx, &up, upCred, res.UpstreamChannelID)
+			}
+		}
+	}
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		updates := map[string]any{
+			"status":              model.ResStatusIdlePool,
+			"status_message":      reason,
+			"current_upstream_id": nil,
+			"upstream_name":       "",
+			"upstream_channel_id": "",
+			"virtual_key":         "",
+			"sync_mode":           "",
+		}
+		if err := tx.Model(&res).Updates(updates).Error; err != nil {
+			return err
+		}
+		if oldUpstreamID != nil {
+			return tx.Create(&model.ResourceDispatchLog{
+				ResourceID: res.ID,
+				UpstreamID: *oldUpstreamID,
+				UpstreamName: res.UpstreamName,
+				Action: "recall",
+				Reason: reason,
+			}).Error
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	res.Status = model.ResStatusIdlePool
+	res.CurrentUpstreamID = nil
+	res.UpstreamChannelID = ""
+	return s.dispatchResource(ctx, &res, oldUpstreamID)
 }
 
 // RecallResource retires the resource from upstream while preserving historical consumption for settlement

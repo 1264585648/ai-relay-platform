@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
-import { PlusCircle, Send, Archive, Activity, ShieldCheck, Layers } from 'lucide-react'
-import { apiFetch, formatMoney, RES_TYPE_LABELS, Resource } from '../api/client'
+import React, { useEffect, useState } from 'react'
+import { PlusCircle, Send, Archive, Activity, ShieldCheck, Layers, Upload, Copy, Check, History } from 'lucide-react'
+import { apiFetch, formatMoney, RES_TYPE_LABELS, Resource, ResourceDispatchLog } from '../api/client'
 
 interface Props {
   resources: Resource[]
@@ -29,6 +29,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
   const [catTab, setCatTab] = useState<'api_key' | 'cloud_iam' | 'sub_account'>('api_key')
   const [resourceType, setResourceType] = useState('anthropic_key')
   const [credentialsText, setCredentialsText] = useState('')
+  const [credentialFileName, setCredentialFileName] = useState('')
   const [quota, setQuota] = useState('150')
   const [tpm, setTpm] = useState('100000')
   const [rpm, setRpm] = useState('60')
@@ -42,15 +43,53 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
   const [autoDispatch, setAutoDispatch] = useState(true)
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'retired'>('all')
   const [submitting, setSubmitting] = useState(false)
+  const [copiedId, setCopiedId] = useState<number | null>(null)
+  const [dispatchLogs, setDispatchLogs] = useState<ResourceDispatchLog[]>([])
+
+  const loadLogs = async () => {
+    try {
+      const res = await apiFetch('/api/resources/dispatch-logs')
+      setDispatchLogs(res.logs || [])
+    } catch {
+      // ignore
+    }
+  }
+
+  useEffect(() => {
+    loadLogs()
+  }, [resources.length])
 
   const switchCategory = (c: 'api_key' | 'cloud_iam' | 'sub_account') => {
     setCatTab(c)
     setResourceType(CATEGORY_TYPES[c][0])
     setCredentialsText('')
+    setCredentialFileName('')
+  }
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setCredentialFileName(file.name)
+    const reader = new FileReader()
+    reader.onload = () => {
+      const content = String(reader.result || '').trim()
+      if (content) {
+        // Compress multi-line JSON to a single line for batch submission
+        try {
+          const parsed = JSON.parse(content)
+          setCredentialsText(JSON.stringify(parsed))
+        } catch {
+          setCredentialsText(content)
+        }
+        notify(`已加载凭证文件: ${file.name}`)
+      }
+    }
+    reader.readAsText(file)
   }
 
   const fillDemoBatch = () => {
     const r = () => Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 8)
+    setCredentialFileName('')
     if (resourceType === 'anthropic_key') {
       setCredentialsText(`sk-ant-api03-demo${r()}\nsk-ant-api03-demo${r()}`)
     } else if (resourceType === 'openai_key') {
@@ -67,8 +106,12 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
       setCredentialsText(`rt_demo_codex_${r()}`)
     } else if (resourceType === 'kiro_account') {
       setCredentialsText(`ksk_demo_${r()}|us-east-1`)
+    } else if (resourceType === 'aws_bedrock') {
+      setCredentialsText(`{"arn":"arn:aws:iam::123456789012:role/BedrockRelay","aws_region":"us-east-1","aws_project_id":"demo"}`)
+    } else if (resourceType === 'azure_ai') {
+      setCredentialsText(`{"api_key":"azure-demo-key-${r()}","adc_config":{"url":"https://demo.services.ai.azure.com"}}`)
     } else {
-      setCredentialsText(`{"project_id":"demo-${r().slice(0, 6)}","client_email":"sa@demo.iam.gserviceaccount.com"}`)
+      setCredentialsText(`{"project_id":"demo-${r().slice(0, 6)}","region":"us-central1","client_email":"sa@demo.iam.gserviceaccount.com"}`)
     }
   }
 
@@ -81,6 +124,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
         body: JSON.stringify({
           resource_type: resourceType,
           credentials_text: credentialsText,
+          credential_file_name: credentialFileName,
           declared_quota_usd: Number(quota) || 150,
           tpm: Number(tpm) || 100000,
           rpm: Number(rpm) || 60,
@@ -95,12 +139,14 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
         }),
       })
       setCredentialsText('')
+      setCredentialFileName('')
       if (res.fail_count > 0) {
         notify(`批量上号完成：成功 ${res.success_count} 条，失败 ${res.fail_count} 条（${res.items.find((i: any) => !i.ok)?.error}）`, res.success_count === 0)
       } else {
         notify(`批量上号成功！共提交 ${res.success_count} 条，已完成查重加密与自动比价同步`)
       }
       onChanged()
+      loadLogs()
     } catch (err: any) {
       notify(err.message, true)
     } finally {
@@ -113,6 +159,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
       await apiFetch(`/api/resources/${id}/dispatch`, { method: 'POST' })
       notify('已重新比价并同步至最优上游')
       onChanged()
+      loadLogs()
     } catch (err: any) {
       notify(err.message, true)
     }
@@ -123,9 +170,17 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
       await apiFetch(`/api/resources/${id}/recall`, { method: 'POST' })
       notify('已转空位退役并释放独占代理（历史产值永久保留计入结算）')
       onChanged()
+      loadLogs()
     } catch (err: any) {
       notify(err.message, true)
     }
+  }
+
+  const copyVirtualKey = (id: number, vkey: string) => {
+    navigator.clipboard.writeText(vkey)
+    setCopiedId(id)
+    notify('已复制轻反代虚拟 Key（可直接请求 /v1/chat/completions 或 /v1/messages）')
+    setTimeout(() => setCopiedId(null), 1500)
   }
 
   const filtered = resources.filter((r) => {
@@ -145,20 +200,27 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
               全品类批量供货上号（对齐 LK999 / G1 / 004 行业标准）
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              一行一条支持批量上号；自动执行 HMAC-SHA256 防重、AES-GCM 加密、代理池绑定与跨台子比价分发
+              支持多行批量或导入 .json/.txt 凭证文件；自动执行 HMAC-SHA256 防重、AES-GCM 加密、轻反代虚拟 Key 隔离与跨台子比价分发
             </p>
           </div>
-          <button
-            type="button"
-            onClick={fillDemoBatch}
-            className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700"
-          >
-            一键生成测试凭证
-          </button>
+          <div className="flex items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              {credentialFileName ? `文件: ${credentialFileName}` : '导入 JSON/TXT 文件'}
+              <input type="file" accept=".json,.txt" onChange={handleFileUpload} className="hidden" />
+            </label>
+            <button
+              type="button"
+              onClick={fillDemoBatch}
+              className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700"
+            >
+              一键生成测试凭证
+            </button>
+          </div>
         </div>
 
         {/* Category Tabs */}
-        <div className="flex gap-2 border-b border-slate-800 pb-3">
+        <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
           {[
             { id: 'api_key', label: '官 Key (OpenAI / Anthropic / Google / OpenRouter)' },
             { id: 'cloud_iam', label: '云厂商 IAM (Vertex ADC / AWS Bedrock / Azure)' },
@@ -379,7 +441,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
             <thead className="text-xs text-slate-400 border-b border-slate-800">
               <tr>
                 <th className="py-2.5 pr-3">ID / 归属</th>
-                <th className="py-2.5 pr-3">类型 / 凭证(脱敏) / 代理</th>
+                <th className="py-2.5 pr-3">类型 / 凭证(脱敏) / 虚拟Key</th>
                 <th className="py-2.5 pr-3">当前上游 / 模式</th>
                 <th className="py-2.5 pr-3">消耗(USD)</th>
                 <th className="py-2.5 pr-3">累计收益({currency})</th>
@@ -397,6 +459,19 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
                   <td className="py-3 pr-3">
                     <div className="text-slate-200">{RES_TYPE_LABELS[r.resource_type] || r.resource_type}</div>
                     <div className="text-xs font-mono text-slate-400">{r.masked_credential}</div>
+                    {r.virtual_key && (
+                      <div className="flex items-center gap-1 text-[11px] font-mono text-cyan-400 mt-0.5">
+                        <span>反代Key: {r.virtual_key.slice(0, 18)}...</span>
+                        <button
+                          type="button"
+                          onClick={() => copyVirtualKey(r.id, r.virtual_key)}
+                          className="text-slate-400 hover:text-white"
+                          title="复制完整虚拟 Key"
+                        >
+                          {copiedId === r.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        </button>
+                      </div>
+                    )}
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       代理: {r.proxy_type} ({r.proxy_region})
                       {r.proxy_url ? ` · ${r.proxy_url}` : ''}
@@ -409,9 +484,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
                       {r.matched_up_price > 0 ? ` · ${formatMoney(r.matched_up_price, currency, 3)}/$1` : ''}
                     </div>
                   </td>
-                  <td className="py-3 pr-3 font-mono text-emerald-400">
-                    ${r.total_consumed_usd.toFixed(2)}
-                  </td>
+                  <td className="py-3 pr-3 font-mono text-emerald-400">${r.total_consumed_usd.toFixed(2)}</td>
                   <td className="py-3 pr-3 font-semibold text-amber-300 font-mono">
                     {formatMoney(r.total_earned_cny, currency)}
                   </td>
@@ -451,6 +524,54 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-500">
                     暂无该状态资源，可在上方「一键生成测试凭证」→「批量提交上号」
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Dispatch Audit Logs */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-base font-semibold text-white flex items-center gap-2">
+            <History className="w-4 h-4 text-indigo-400" />
+            路由调度与切流审计日志 ({dispatchLogs.length})
+          </h3>
+          <span className="text-xs text-slate-500">轻反代网关端点：POST /v1/chat/completions · POST /v1/messages</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="text-slate-400 border-b border-slate-800">
+              <tr>
+                <th className="py-2 pr-3">时间</th>
+                <th className="py-2 pr-3">资源</th>
+                <th className="py-2 pr-3">动作</th>
+                <th className="py-2 pr-3">目标上游</th>
+                <th className="py-2 pr-3">路由评分 / 报价</th>
+                <th className="py-2">决策原因</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {dispatchLogs.map((l) => (
+                <tr key={l.id}>
+                  <td className="py-2 pr-3 text-slate-500">{new Date(l.created_at).toLocaleTimeString()}</td>
+                  <td className="py-2 pr-3 font-mono text-slate-200">#{l.resource_id}</td>
+                  <td className="py-2 pr-3">
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono">{l.action}</span>
+                  </td>
+                  <td className="py-2 pr-3 text-slate-300">{l.upstream_name}</td>
+                  <td className="py-2 pr-3 font-mono text-emerald-400">
+                    {l.router_score ? `${l.router_score.toFixed(3)} · ¥${l.matched_price.toFixed(3)}` : '-'}
+                  </td>
+                  <td className="py-2 text-slate-400">{l.reason}</td>
+                </tr>
+              ))}
+              {dispatchLogs.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-4 text-center text-slate-500">
+                    暂无调度记录
                   </td>
                 </tr>
               )}

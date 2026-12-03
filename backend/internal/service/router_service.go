@@ -103,6 +103,10 @@ func (s *RouterService) RefreshAllQuotes(ctx context.Context) (int, error) {
 }
 
 func (s *RouterService) SelectBestUpstream(resourceType string) (*RouteCandidate, error) {
+	return s.SelectBestUpstreamExcluding(resourceType, nil)
+}
+
+func (s *RouterService) SelectBestUpstreamExcluding(resourceType string, excludedUpstreamID *uint) (*RouteCandidate, error) {
 	var quotes []model.UpstreamQuote
 	if err := s.db.Where("resource_type = ? AND demand_quota > filled_quota", resourceType).Find(&quotes).Error; err != nil {
 		return nil, err
@@ -121,6 +125,9 @@ func (s *RouterService) SelectBestUpstream(resourceType string) (*RouteCandidate
 	var candidates []RouteCandidate
 	for i := range quotes {
 		q := quotes[i]
+		if excludedUpstreamID != nil && q.UpstreamID == *excludedUpstreamID {
+			continue
+		}
 		var up model.Upstream
 		if err := s.db.First(&up, q.UpstreamID).Error; err != nil || up.Status != "active" {
 			continue

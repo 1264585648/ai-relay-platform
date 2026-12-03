@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -67,11 +68,62 @@ func (a *NewAPIAdapter) PushResource(ctx context.Context, up *model.Upstream, cr
 }
 
 func (a *NewAPIAdapter) PullUsage(ctx context.Context, up *model.Upstream, cred string, channelID string) (*UsageSnapshot, error) {
+	endpoint := strings.TrimRight(up.Endpoint, "/") + "/api/channel/" + url.PathEscape(channelID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if strings.TrimSpace(cred) != "" {
+		req.Header.Set("Authorization", "Bearer "+cred)
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("new-api usage query http %d", resp.StatusCode)
+	}
+	var raw map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return nil, err
+	}
+	payload := raw
+	if inner, ok := raw["data"].(map[string]any); ok {
+		payload = inner
+	}
+	usedQuota, _ := metricNumber(payload, "used_quota")
+	statusStr := metricString(payload, "status")
+	message := metricString(payload, "message")
+	deleted, _ := payload["deleted"].(bool)
+	enabledVal, hasEnabled := payload["enabled"].(bool)
+	if !hasEnabled {
+		if stInt, ok := metricNumber(payload, "status"); ok && stInt > 1 {
+			statusStr = "disabled"
+		}
+	}
+
+	status := model.ResStatusRunning
+	switch strings.ToLower(statusStr) {
+	case "banned", "invalid", "forbidden", "disabled":
+		status = model.ResStatusBanned
+	case "exhausted":
+		status = model.ResStatusExhausted
+	case "cooldown", "rate_limited":
+		status = model.ResStatusCooldown
+	}
+	if deleted || (hasEnabled && !enabledVal) {
+		status = model.ResStatusRetired
+	}
+	if message == "" {
+		message = "synced from New-API channel used_quota"
+	}
 	return &UsageSnapshot{
 		ChannelID:        channelID,
-		TotalConsumedUSD: 0,
-		Status:           model.ResStatusRunning,
-		Message:          "new-api polling hook ready",
+		TotalConsumedUSD: usedQuota / 500000.0,
+		Status:           status,
+		Message:          message,
 	}, nil
 }
 

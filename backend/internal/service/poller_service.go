@@ -20,6 +20,8 @@ type PollerService struct {
 	registry  *adapter.Registry
 	routerSvc *RouterService
 	ledgerSvc *LedgerService
+	resourceSvc *ResourceService
+	proxyHealthSvc *ProxyHealthService
 }
 
 func NewPollerService(db *gorm.DB, cfg *config.Config, registry *adapter.Registry, routerSvc *RouterService, ledgerSvc *LedgerService) *PollerService {
@@ -29,7 +31,16 @@ func NewPollerService(db *gorm.DB, cfg *config.Config, registry *adapter.Registr
 		registry:  registry,
 		routerSvc: routerSvc,
 		ledgerSvc: ledgerSvc,
+		proxyHealthSvc: NewProxyHealthService(db, cfg),
 	}
+}
+
+func (s *PollerService) SetResourceService(resourceSvc *ResourceService) {
+	s.resourceSvc = resourceSvc
+}
+
+func (s *PollerService) ProxyHealthService() *ProxyHealthService {
+	return s.proxyHealthSvc
 }
 
 // StartBackgroundLoops launches periodic RFQ quote polling & usage metering polling
@@ -44,10 +55,16 @@ func (s *PollerService) StartBackgroundLoops(ctx context.Context) {
 
 	quoteTicker := time.NewTicker(time.Duration(s.cfg.QuoteIntervalSec) * time.Second)
 	pollTicker := time.NewTicker(time.Duration(s.cfg.PollIntervalSec) * time.Second)
+	healthInterval := time.Duration(s.cfg.ProxyHealthIntervalSec) * time.Second
+	if healthInterval <= 0 {
+		healthInterval = time.Minute
+	}
+	healthTicker := time.NewTicker(healthInterval)
 
 	go func() {
 		defer quoteTicker.Stop()
 		defer pollTicker.Stop()
+		defer healthTicker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -56,6 +73,9 @@ func (s *PollerService) StartBackgroundLoops(ctx context.Context) {
 				_, _ = s.routerSvc.RefreshAllQuotes(ctx)
 			case <-pollTicker.C:
 				_, _ = s.PollAllRunningResources(ctx)
+			case <-healthTicker.C:
+				_, _, _, _ = s.proxyHealthSvc.CheckAll(ctx)
+				_, _, _ = s.ledgerSvc.SettlePendingBalances()
 			}
 		}
 	}()
@@ -95,11 +115,16 @@ func (s *PollerService) PollAllRunningResources(ctx context.Context) (int, error
 			}
 			polled++
 		}
-		if snap.Status == model.ResStatusExhausted || snap.Status == model.ResStatusBanned {
+		if snap.Status != "" && snap.Status != model.ResStatusRunning {
 			s.db.Model(&res).Updates(map[string]any{
 				"status":         snap.Status,
-				"status_message": "上游状态更新: " + snap.Status,
+				"status_message": "上游状态更新: " + snap.Status + " " + snap.Message,
 			})
+			if (snap.Status == model.ResStatusExhausted || snap.Status == model.ResStatusBanned || snap.Status == model.ResStatusRetired) && s.resourceSvc != nil {
+				_ = s.resourceSvc.RerouteResource(ctx, res.ID, "上游状态触发自动召回: "+snap.Status)
+			}
+		} else if s.resourceSvc != nil && up.CreditLimit > 0 && up.UnsettledAmount >= up.CreditLimit*0.9 {
+			_ = s.resourceSvc.RerouteResource(ctx, res.ID, "上游未结敞口接近信用上限")
 		}
 	}
 	return polled, nil

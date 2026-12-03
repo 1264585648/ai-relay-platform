@@ -61,6 +61,42 @@ export interface ProxyNode {
   region: string
   status: string
   bound_resource_id?: number
+  last_checked_at?: string
+  failure_count: number
+  last_error: string
+  created_at: string
+}
+
+export interface ResourceDispatchLog {
+  id: number
+  resource_id: number
+  upstream_id: number
+  upstream_name: string
+  action: string
+  matched_price: number
+  router_score: number
+  reason: string
+  created_at: string
+}
+
+export interface UsageRecord {
+  id: number
+  resource_id: number
+  user_id: number
+  upstream_id: number
+  prev_total_usd: number
+  curr_total_usd: number
+  delta_usd: number
+  upstream_price: number
+  gross_cny: number
+  supplier_cny: number
+  agent_commission: number
+  platform_profit: number
+  input_tokens: number
+  output_tokens: number
+  cache_tokens: number
+  clawback_cny: number
+  settlement_status: string
   created_at: string
 }
 

@@ -382,7 +382,7 @@ export default function App() {
             notify={notify}
           />
         )}
-        {tab === 'proxies' && <ProxyPanel notify={notify} />}
+        {tab === 'proxies' && <ProxyPanel isAdmin={user.role === 'admin'} notify={notify} />}
         {tab === 'agent' && <AgentPanel user={user} notify={notify} />}
         {tab === 'upstreams' && (
           <UpstreamPanel

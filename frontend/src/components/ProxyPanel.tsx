@@ -1,16 +1,18 @@
 import React, { useEffect, useState } from 'react'
-import { Globe, Plus, Trash2 } from 'lucide-react'
+import { Globe, Plus, Trash2, HeartPulse } from 'lucide-react'
 import { apiFetch, ProxyNode } from '../api/client'
 
 interface Props {
+  isAdmin: boolean
   notify: (msg: string, isErr?: boolean) => void
 }
 
-export const ProxyPanel: React.FC<Props> = ({ notify }) => {
+export const ProxyPanel: React.FC<Props> = ({ isAdmin, notify }) => {
   const [proxies, setProxies] = useState<ProxyNode[]>([])
   const [text, setText] = useState('')
   const [proto, setProto] = useState('socks5')
   const [region, setRegion] = useState('US')
+  const [checking, setChecking] = useState(false)
 
   const load = async () => {
     try {
@@ -40,6 +42,19 @@ export const ProxyPanel: React.FC<Props> = ({ notify }) => {
     }
   }
 
+  const handleCheckAll = async () => {
+    setChecking(true)
+    try {
+      const res = await apiFetch('/api/proxies/check', { method: 'POST' })
+      notify(`探活完成：检测 ${res.checked} 个，异常 ${res.unhealthy} 个，自动迁移绑定资源 ${res.migrated} 个`)
+      load()
+    } catch (err: any) {
+      notify(err.message, true)
+    } finally {
+      setChecking(false)
+    }
+  }
+
   const handleDelete = async (id: number) => {
     try {
       await apiFetch(`/api/proxies/${id}`, { method: 'DELETE' })
@@ -59,7 +74,7 @@ export const ProxyPanel: React.FC<Props> = ({ notify }) => {
             代理 IP 池管理（对齐 G1 独占代理 & 004 HTTP 代理规范）
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            支持批量导入 <code>socks5://user:pass@host:port</code> 或 <code>http://host:port</code>；选择「独占单 IP」上号时自动从空闲池分配并在退役时释放
+            支持批量导入 <code>socks5://user:pass@host:port</code> 或 <code>http://host:port</code>；支持连续失败自动标记异常并迁移已绑定资源到同协议同地区健康代理
           </p>
         </div>
 
@@ -100,7 +115,19 @@ export const ProxyPanel: React.FC<Props> = ({ notify }) => {
       </form>
 
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-        <h3 className="text-base font-semibold text-white mb-4">当前代理节点 ({proxies.length})</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h3 className="text-base font-semibold text-white">当前代理节点 ({proxies.length})</h3>
+          {isAdmin && (
+            <button
+              onClick={handleCheckAll}
+              disabled={checking}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-medium disabled:opacity-50"
+            >
+              <HeartPulse className={`w-3.5 h-3.5 ${checking ? 'animate-pulse' : ''}`} />
+              {checking ? '探活检测中...' : '立即全量探活与异常迁移'}
+            </button>
+          )}
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="text-xs text-slate-400 border-b border-slate-800">
@@ -109,7 +136,8 @@ export const ProxyPanel: React.FC<Props> = ({ notify }) => {
                 <th className="py-2 pr-4">协议</th>
                 <th className="py-2 pr-4">代理地址</th>
                 <th className="py-2 pr-4">地区</th>
-                <th className="py-2 pr-4">状态 / 绑定资源</th>
+                <th className="py-2 pr-4">健康状态 / 失败计数</th>
+                <th className="py-2 pr-4">最近检测</th>
                 <th className="py-2 text-right">操作</th>
               </tr>
             </thead>
@@ -123,13 +151,27 @@ export const ProxyPanel: React.FC<Props> = ({ notify }) => {
                   <td className="py-2.5 pr-4 text-xs">
                     <span
                       className={`px-2 py-0.5 rounded-full ${
-                        p.status === 'bound'
+                        p.status === 'unhealthy'
+                          ? 'bg-rose-500/15 text-rose-400'
+                          : p.status === 'bound'
                           ? 'bg-amber-500/15 text-amber-300'
                           : 'bg-emerald-500/15 text-emerald-400'
                       }`}
                     >
-                      {p.status === 'bound' ? `已独占绑定 #${p.bound_resource_id}` : '空闲可分配'}
+                      {p.status === 'unhealthy'
+                        ? `异常 (${p.failure_count}次)`
+                        : p.status === 'bound'
+                        ? `已绑定 #${p.bound_resource_id}`
+                        : '空闲健康'}
                     </span>
+                    {p.last_error && (
+                      <div className="text-[11px] text-rose-400/80 mt-0.5 max-w-[220px] truncate" title={p.last_error}>
+                        {p.last_error}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-2.5 pr-4 text-xs text-slate-500">
+                    {p.last_checked_at ? new Date(p.last_checked_at).toLocaleTimeString() : '未检测'}
                   </td>
                   <td className="py-2.5 text-right">
                     {p.status !== 'bound' && (

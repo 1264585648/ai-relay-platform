@@ -40,6 +40,7 @@ func (h *ResourceHandler) SubmitBatch(c *gin.Context) {
 	var req struct {
 		ResourceType     string  `json:"resource_type" binding:"required"`
 		CredentialsText  string  `json:"credentials_text" binding:"required"`
+		CredentialFileName string `json:"credential_file_name"`
 		DeclaredQuotaUSD float64 `json:"declared_quota_usd"`
 		Tier             string  `json:"tier"`
 		TPM              int     `json:"tpm"`
@@ -59,6 +60,7 @@ func (h *ResourceHandler) SubmitBatch(c *gin.Context) {
 	}
 	base := service.SubmitResourceReq{
 		ResourceType:     req.ResourceType,
+		CredentialFileName: req.CredentialFileName,
 		DeclaredQuotaUSD: req.DeclaredQuotaUSD,
 		Tier:             req.Tier,
 		TPM:              req.TPM,

@@ -9,11 +9,18 @@ import (
 	"ai-relay-platform/internal/model"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type LedgerService struct {
 	db      *gorm.DB
 	authSvc *AuthService
+}
+
+type TokenUsage struct {
+	InputTokens  int64
+	OutputTokens int64
+	CacheTokens  int64
 }
 
 func NewLedgerService(db *gorm.DB, authSvc *AuthService) *LedgerService {
@@ -23,6 +30,9 @@ func NewLedgerService(db *gorm.DB, authSvc *AuthService) *LedgerService {
 // RecordUsageAndSplit settles incremental USD consumption idempotently into pending accounts
 // along the user -> agent spread hierarchy -> platform profit.
 func (s *LedgerService) RecordUsageAndSplit(res *model.Resource, idempotencyKey string, prevUSD, currUSD float64) (*model.UsageRecord, error) {
+	if res.CurrentUpstreamID == nil {
+		return nil, errors.New("资源尚未绑定上游，无法记账")
+	}
 	deltaUSD := round6(currUSD - prevUSD)
 	if deltaUSD <= 0 {
 		return nil, nil
@@ -143,36 +153,178 @@ func (s *LedgerService) RecordUsageAndSplit(res *model.Resource, idempotencyKey 
 	return &record, err
 }
 
-// SettlePendingBalances unfreezes all pending balances into available balances (simulates T+N upstream reconciliation)
-func (s *LedgerService) SettlePendingBalances() (int, float64, error) {
-	var pendingAccounts []model.LedgerAccount
-	if err := s.db.Where("account_type = ? AND balance > 0", model.AccTypePending).Find(&pendingAccounts).Error; err != nil {
-		return 0, 0, err
+func (s *LedgerService) RecordUsageAndSplitWithTokens(res *model.Resource, idempotencyKey string, prevUSD, currUSD float64, usage TokenUsage) (*model.UsageRecord, error) {
+	record, err := s.RecordUsageAndSplit(res, idempotencyKey, prevUSD, currUSD)
+	if err != nil || record == nil {
+		return record, err
 	}
+	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.CacheTokens == 0 {
+		return record, nil
+	}
+	err = s.db.Model(&model.UsageRecord{}).Where("id = ?", record.ID).Updates(map[string]any{
+		"input_tokens":  usage.InputTokens,
+		"output_tokens": usage.OutputTokens,
+		"cache_tokens":  usage.CacheTokens,
+	}).Error
+	if err == nil {
+		record.InputTokens = usage.InputTokens
+		record.OutputTokens = usage.OutputTokens
+		record.CacheTokens = usage.CacheTokens
+	}
+	return record, err
+}
+
+// SettlePendingBalances moves only usage records whose upstream settlement
+// cycle has elapsed. It leaves newer pending records and their exposure intact.
+func (s *LedgerService) SettlePendingBalances() (int, float64, error) {
+	return s.SettlePendingBalancesWithOption(false)
+}
+
+// SettlePendingBalancesWithOption settles pending usage records. When forceAll is true
+// (admin manual demo/override), settlement cycle checks are bypassed.
+func (s *LedgerService) SettlePendingBalancesWithOption(forceAll bool) (int, float64, error) {
 	count := 0
 	total := 0.0
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		for _, acc := range pendingAccounts {
-			amt := round6(acc.Balance)
-			if amt <= 0 {
-				continue
+		var records []model.UsageRecord
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("settlement_status = ?", "pending").Order("id asc").Find(&records).Error; err != nil {
+			return err
+		}
+		now := time.Now()
+		for _, record := range records {
+			if !forceAll {
+				var upstream model.Upstream
+				if err := tx.First(&upstream, record.UpstreamID).Error; err != nil {
+					return err
+				}
+				cycleDays := upstream.SettlementCycleDays
+				if cycleDays < 0 {
+					cycleDays = 0
+				}
+				if record.CreatedAt.Add(time.Duration(cycleDays) * 24 * time.Hour).After(now) {
+					continue
+				}
 			}
-			refID := fmt.Sprintf("settle_%d_%d", acc.UserID, time.Now().Unix())
-			if err := s.debitAccount(tx, acc.UserID, model.AccTypePending, amt, "settle_unfreeze", refID, "T+N 对账确认，冻结收益转可提现"); err != nil {
+			var entries []model.LedgerEntry
+			if err := tx.Where("ref_id = ? AND direction = ? AND account_type = ?", fmt.Sprintf("usage_%d", record.ID), "credit", model.AccTypePending).Find(&entries).Error; err != nil {
 				return err
 			}
-			if err := s.creditAccount(tx, acc.UserID, model.AccTypeAvailable, amt, "settle_unfreeze", refID, "T+N 对账确认，可提现余额到账"); err != nil {
+			settledAmount := 0.0
+			for _, entry := range entries {
+				moved, err := s.movePendingToAvailable(tx, entry.UserID, entry.Amount, fmt.Sprintf("settle_usage_%d", record.ID))
+				if err != nil {
+					return err
+				}
+				settledAmount = round6(settledAmount + moved)
+			}
+			if err := tx.Model(&record).Updates(map[string]any{"settlement_status": "settled"}).Error; err != nil {
 				return err
+			}
+			if record.GrossCNY > 0 {
+				if err := tx.Model(&model.Upstream{}).Where("id = ?", record.UpstreamID).Update("unsettled_amount", gorm.Expr("CASE WHEN unsettled_amount > ? THEN unsettled_amount - ? ELSE 0 END", record.GrossCNY, record.GrossCNY)).Error; err != nil {
+					return err
+				}
 			}
 			count++
-			total = round6(total + amt)
+			total = round6(total + settledAmount)
 		}
-		// Mark pending usage records as settled & reset upstream unsettled exposure
-		tx.Model(&model.UsageRecord{}).Where("settlement_status = ?", "pending").Update("settlement_status", "settled")
-		tx.Model(&model.Upstream{}).Where("unsettled_amount > 0").Update("unsettled_amount", 0)
 		return nil
 	})
 	return count, total, err
+}
+
+func (s *LedgerService) movePendingToAvailable(tx *gorm.DB, userID uint, amount float64, refID string) (float64, error) {
+	amount = round6(amount)
+	if amount <= 0 {
+		return 0, nil
+	}
+	var pending model.LedgerAccount
+	if err := tx.Where("user_id = ? AND account_type = ?", userID, model.AccTypePending).First(&pending).Error; err != nil {
+		return 0, err
+	}
+	move := math.Min(amount, round6(pending.Balance))
+	if move <= 0 {
+		return 0, nil
+	}
+	if err := s.debitAccount(tx, userID, model.AccTypePending, move, "settle_unfreeze", refID, "T+N 对账确认，冻结收益转可提现"); err != nil {
+		return 0, err
+	}
+	if err := s.creditAccount(tx, userID, model.AccTypeAvailable, move, "settle_unfreeze", refID, "T+N 对账确认，可提现余额到账"); err != nil {
+		return 0, err
+	}
+	return move, nil
+}
+
+// ClawbackUsage applies a cumulative target reduction to a usage record. It
+// consumes frozen balance first and then available balance, all in one
+// transaction. Repeating the same target is idempotent.
+func (s *LedgerService) ClawbackUsage(usageID uint, amount float64, reason string) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var record model.UsageRecord
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&record, usageID).Error; err != nil {
+			return errors.New("用量记录不存在")
+		}
+		maxAmount := round6(record.SupplierCNY + record.AgentCommission)
+		if amount <= 0 || amount > maxAmount {
+			amount = maxAmount
+		}
+		amount = round6(amount)
+		if amount <= record.ClawbackCNY {
+			return nil
+		}
+		remaining := round6(amount - record.ClawbackCNY)
+		var credits []model.LedgerEntry
+		if err := tx.Where("ref_id = ? AND direction = ? AND account_type = ?", fmt.Sprintf("usage_%d", record.ID), "credit", model.AccTypePending).Find(&credits).Error; err != nil {
+			return err
+		}
+		for _, credit := range credits {
+			if remaining <= 0 {
+				break
+			}
+			debit := math.Min(remaining, credit.Amount)
+			moved, err := s.debitAvailableBalances(tx, credit.UserID, debit, fmt.Sprintf("clawback_usage_%d", record.ID), reason)
+			if err != nil {
+				return err
+			}
+			remaining = round6(remaining - moved)
+		}
+		if remaining > 0 {
+			return errors.New("冻结和可提现余额不足，无法完成冲正")
+		}
+		if err := tx.Model(&record).Update("clawback_cny", gorm.Expr("clawback_cny + ?", amount-record.ClawbackCNY)).Error; err != nil {
+			return err
+		}
+		if amount >= maxAmount {
+			if err := tx.Model(&record).Update("settlement_status", "clawed_back").Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *LedgerService) debitAvailableBalances(tx *gorm.DB, userID uint, amount float64, refID, reason string) (float64, error) {
+	amount = round6(amount)
+	if amount <= 0 {
+		return 0, nil
+	}
+	remaining := amount
+	var pending model.LedgerAccount
+	if err := tx.Where("user_id = ? AND account_type = ?", userID, model.AccTypePending).First(&pending).Error; err == nil {
+		move := math.Min(remaining, pending.Balance)
+		if move > 0 {
+			if err := s.debitAccount(tx, userID, model.AccTypePending, move, "clawback", refID, reason); err != nil {
+				return 0, err
+			}
+			remaining = round6(remaining - move)
+		}
+	}
+	if remaining > 0 {
+		if err := s.debitAccount(tx, userID, model.AccTypeAvailable, remaining, "clawback", refID, reason); err != nil {
+			return 0, err
+		}
+	}
+	return amount, nil
 }
 
 func (s *LedgerService) CreateWithdrawal(user *model.User, amount float64, channel, address string) (*model.Withdrawal, error) {

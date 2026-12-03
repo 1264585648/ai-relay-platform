@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { Wallet, ArrowUpRight, CheckCircle2, XCircle, Unlock } from 'lucide-react'
-import { apiFetch, LedgerEntry, User, Withdrawal } from '../api/client'
+import { Wallet, ArrowUpRight, CheckCircle2, XCircle, Unlock, ShieldAlert } from 'lucide-react'
+import { apiFetch, LedgerEntry, UsageRecord, User, Withdrawal } from '../api/client'
 
 interface Props {
   user: User
@@ -27,10 +27,29 @@ export const FinancePanel: React.FC<Props> = ({ user, notify, onChanged }) => {
     load()
   }, [])
 
-  const handleSettle = async () => {
+  const handleSettle = async (forceAll: boolean) => {
     try {
-      const res = await apiFetch('/api/finance/settle', { method: 'POST' })
-      notify(`T+N 结算完成！共解冻 ${res.settled_accounts} 个账户，释放可提现金额 ¥${Number(res.settled_amount).toFixed(2)}`)
+      const res = await apiFetch('/api/finance/settle', {
+        method: 'POST',
+        body: JSON.stringify({ force_all: forceAll }),
+      })
+      notify(`结算完成！共解冻 ${res.settled_accounts} 笔记录，释放可提现金额 ¥${Number(res.settled_amount).toFixed(2)}`)
+      load()
+      onChanged()
+    } catch (err: any) {
+      notify(err.message, true)
+    }
+  }
+
+  const handleClawback = async (usage: UsageRecord) => {
+    const reason = window.prompt(`对跑量记录 #${usage.id} 执行风控冲正扣款（原因）：`, '上游拒付/异常黑卡冲正')
+    if (!reason) return
+    try {
+      await apiFetch('/api/finance/clawback', {
+        method: 'POST',
+        body: JSON.stringify({ usage_id: usage.id, amount: 0, reason }),
+      })
+      notify(`已对记录 #${usage.id} 执行全额风控冲正扣款`)
       load()
       onChanged()
     } catch (err: any) {
@@ -87,12 +106,20 @@ export const FinancePanel: React.FC<Props> = ({ user, notify, onChanged }) => {
           <div className="text-xs text-slate-400">待确认冻结收益 (T+N Pending)</div>
           <div className="mt-2 text-2xl font-bold text-amber-300">¥{Number(acc.pending).toFixed(2)}</div>
           {user.role === 'admin' && (
-            <button
-              onClick={handleSettle}
-              className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-medium"
-            >
-              <Unlock className="w-3.5 h-3.5" /> 运营一键执行 T+N 结算解冻
-            </button>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                onClick={() => handleSettle(false)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs"
+              >
+                <Unlock className="w-3.5 h-3.5" /> 到期自动解冻 (T+N)
+              </button>
+              <button
+                onClick={() => handleSettle(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-medium"
+              >
+                <Unlock className="w-3.5 h-3.5" /> 演示强制全额解冻
+              </button>
+            </div>
           )}
         </div>
 
@@ -135,8 +162,9 @@ export const FinancePanel: React.FC<Props> = ({ user, notify, onChanged }) => {
             className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
           >
             <option value="usdt_trc20">USDT (TRC20)</option>
+            <option value="usdt_erc20">USDT (ERC20)</option>
+            <option value="binance_uid">Binance UID</option>
             <option value="alipay">支付宝</option>
-            <option value="bank">银行卡</option>
           </select>
           <input
             type="text"
@@ -154,6 +182,75 @@ export const FinancePanel: React.FC<Props> = ({ user, notify, onChanged }) => {
           </button>
         </div>
       </form>
+
+      {/* Usage Records & Clawback */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h3 className="text-base font-semibold text-white mb-3">跑量消费明细与风控冲正 (Usage Records)</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="text-slate-400 border-b border-slate-800">
+              <tr>
+                <th className="py-2 pr-3">ID / 资源</th>
+                <th className="py-2 pr-3">增量消耗(USD)</th>
+                <th className="py-2 pr-3">Token (入/出/缓存)</th>
+                <th className="py-2 pr-3">供货/代理/毛利 (CNY)</th>
+                <th className="py-2 pr-3">结算状态</th>
+                <th className="py-2 text-right">风控操作</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {(data?.usage_records || []).map((u: UsageRecord) => (
+                <tr key={u.id}>
+                  <td className="py-2 pr-3 font-mono text-slate-300">
+                    #{u.id} · 资源#{u.resource_id}
+                  </td>
+                  <td className="py-2 pr-3 font-mono text-emerald-400">${u.delta_usd.toFixed(4)}</td>
+                  <td className="py-2 pr-3 font-mono text-slate-400">
+                    {u.input_tokens || u.output_tokens
+                      ? `${u.input_tokens} / ${u.output_tokens} / ${u.cache_tokens}`
+                      : '上游轮询'}
+                  </td>
+                  <td className="py-2 pr-3 font-mono text-slate-200">
+                    ¥{u.supplier_cny.toFixed(3)} / ¥{u.agent_commission.toFixed(3)} /{' '}
+                    <span className="text-indigo-400">¥{u.platform_profit.toFixed(3)}</span>
+                  </td>
+                  <td className="py-2 pr-3">
+                    <span
+                      className={`px-2 py-0.5 rounded-full ${
+                        u.settlement_status === 'settled'
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : u.settlement_status === 'clawed_back'
+                          ? 'bg-rose-500/15 text-rose-400'
+                          : 'bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {u.settlement_status}
+                      {u.clawback_cny > 0 ? ` (-¥${u.clawback_cny.toFixed(2)})` : ''}
+                    </span>
+                  </td>
+                  <td className="py-2 text-right">
+                    {user.role === 'admin' && u.settlement_status !== 'clawed_back' && (
+                      <button
+                        onClick={() => handleClawback(u)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-600/20 hover:bg-rose-600/30 text-rose-300"
+                      >
+                        <ShieldAlert className="w-3 h-3" /> 冲正扣款
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {(data?.usage_records || []).length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-4 text-center text-slate-500">
+                    暂无跑量记录
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       {/* Withdrawals Table */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">

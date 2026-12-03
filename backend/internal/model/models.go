@@ -124,6 +124,9 @@ type ProxyNode struct {
 	Region          string    `gorm:"size:32;not null;default:US" json:"region"`
 	Status          string    `gorm:"size:24;not null;default:idle" json:"status"` // idle | bound | unhealthy
 	BoundResourceID *uint     `gorm:"index" json:"bound_resource_id"`
+	LastCheckedAt   *time.Time `json:"last_checked_at"`
+	FailureCount    int       `gorm:"not null;default:0" json:"failure_count"`
+	LastError       string    `gorm:"size:255" json:"last_error"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -136,6 +139,7 @@ type Resource struct {
 	MaskedCredential  string     `gorm:"size:64;not null" json:"masked_credential"`
 	FingerprintHash   string     `gorm:"uniqueIndex;size:64;not null" json:"-"`
 	EncryptedPayload  string     `gorm:"type:text;not null" json:"-"`
+	CredentialFileName string    `gorm:"size:255" json:"-"`
 	DeclaredQuotaUSD  float64    `gorm:"not null;default:0" json:"declared_quota_usd"`
 	Tier              string     `gorm:"size:32" json:"tier"`
 	TPM               int        `gorm:"not null;default:100000" json:"tpm"`
@@ -188,6 +192,10 @@ type UsageRecord struct {
 	SupplierCNY      float64   `gorm:"not null" json:"supplier_cny"`
 	AgentCommission  float64   `gorm:"not null" json:"agent_commission"`
 	PlatformProfit   float64   `gorm:"not null" json:"platform_profit"`
+	InputTokens      int64     `gorm:"not null;default:0" json:"input_tokens"`
+	OutputTokens     int64     `gorm:"not null;default:0" json:"output_tokens"`
+	CacheTokens      int64     `gorm:"not null;default:0" json:"cache_tokens"`
+	ClawbackCNY      float64   `gorm:"not null;default:0" json:"clawback_cny"`
 	SettlementStatus string    `gorm:"size:24;not null;default:pending" json:"settlement_status"`
 	CreatedAt        time.Time `json:"created_at"`
 }

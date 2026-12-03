@@ -1,4 +1,4 @@
--- Production PostgreSQL DDL for AI Relay & Sourcing Platform
+-- Production PostgreSQL DDL for AI Relay & Sourcing Platform (v2.0)
 -- Currency amounts use NUMERIC(18, 6) for exact financial precision.
 
 CREATE TABLE users (
@@ -20,7 +20,10 @@ CREATE TABLE platform_pricings (
     id              BIGSERIAL PRIMARY KEY,
     resource_type   VARCHAR(32) NOT NULL UNIQUE,
     display_name    VARCHAR(64) NOT NULL,
-    category        VARCHAR(24) NOT NULL, -- api_key | sub_account
+    category        VARCHAR(24) NOT NULL, -- api_key | cloud_iam | sub_account
+    pricing_mode    VARCHAR(24) NOT NULL DEFAULT 'cny_per_usd',
+    discount_pct    NUMERIC(8, 4) NOT NULL DEFAULT 0,
+    exchange_rate   NUMERIC(10, 4) NOT NULL DEFAULT 6.72,
     base_buy_price  NUMERIC(18, 6) NOT NULL,
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -37,7 +40,7 @@ CREATE TABLE agent_pricing_rules (
 CREATE TABLE upstreams (
     id                      BIGSERIAL PRIMARY KEY,
     name                    VARCHAR(64) NOT NULL UNIQUE,
-    adapter_type            VARCHAR(32) NOT NULL, -- mock_http | new_api | local_proxy
+    adapter_type            VARCHAR(32) NOT NULL, -- mock_http | new_api | local_proxy | lk999_openapi | g1_supplier | starcalc_004
     sync_mode               VARCHAR(24) NOT NULL DEFAULT 'proxy', -- proxy | push
     endpoint                VARCHAR(255) NOT NULL,
     encrypted_credential    TEXT,
@@ -55,6 +58,9 @@ CREATE TABLE upstream_quotes (
     upstream_id     BIGINT NOT NULL REFERENCES upstreams(id),
     upstream_name   VARCHAR(64),
     resource_type   VARCHAR(32) NOT NULL,
+    pricing_mode    VARCHAR(24) NOT NULL DEFAULT 'cny_per_usd',
+    discount_pct    NUMERIC(8, 4) NOT NULL DEFAULT 0,
+    exchange_rate   NUMERIC(10, 4) NOT NULL DEFAULT 6.72,
     buy_price       NUMERIC(18, 6) NOT NULL,
     demand_quota    INT NOT NULL DEFAULT 0,
     filled_quota    INT NOT NULL DEFAULT 0,
@@ -62,33 +68,58 @@ CREATE TABLE upstream_quotes (
     UNIQUE (upstream_id, resource_type)
 );
 
+CREATE TABLE proxy_nodes (
+    id                BIGSERIAL PRIMARY KEY,
+    user_id           BIGINT NOT NULL REFERENCES users(id),
+    protocol          VARCHAR(16) NOT NULL DEFAULT 'socks5',
+    address           VARCHAR(255) NOT NULL UNIQUE,
+    region            VARCHAR(32) NOT NULL DEFAULT 'US',
+    status            VARCHAR(24) NOT NULL DEFAULT 'idle', -- idle | bound | unhealthy
+    bound_resource_id BIGINT,
+    last_checked_at   TIMESTAMPTZ,
+    failure_count     INT NOT NULL DEFAULT 0,
+    last_error        VARCHAR(255),
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE resources (
-    id                  BIGSERIAL PRIMARY KEY,
-    user_id             BIGINT NOT NULL REFERENCES users(id),
-    username            VARCHAR(64),
-    resource_type       VARCHAR(32) NOT NULL,
-    category            VARCHAR(24) NOT NULL,
-    masked_credential   VARCHAR(64) NOT NULL,
-    fingerprint_hash    VARCHAR(64) NOT NULL UNIQUE, -- HMAC-SHA256 dedup
-    encrypted_payload   TEXT NOT NULL,               -- AES-256-GCM encrypted key/token
-    declared_quota_usd  NUMERIC(18, 6) NOT NULL DEFAULT 0,
-    tier                VARCHAR(32),
-    status              VARCHAR(24) NOT NULL DEFAULT 'submitted',
-    status_message      VARCHAR(255),
-    current_upstream_id BIGINT REFERENCES upstreams(id),
-    upstream_name       VARCHAR(64),
-    upstream_channel_id VARCHAR(128),
-    virtual_key         VARCHAR(128),
-    sync_mode           VARCHAR(24),
-    matched_up_price    NUMERIC(18, 6) NOT NULL DEFAULT 0,
-    total_consumed_usd  NUMERIC(18, 6) NOT NULL DEFAULT 0,
-    total_earned_cny    NUMERIC(18, 6) NOT NULL DEFAULT 0,
-    last_polled_at      TIMESTAMPTZ,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    id                   BIGSERIAL PRIMARY KEY,
+    user_id              BIGINT NOT NULL REFERENCES users(id),
+    username             VARCHAR(64),
+    resource_type        VARCHAR(32) NOT NULL,
+    category             VARCHAR(24) NOT NULL,
+    masked_credential    VARCHAR(64) NOT NULL,
+    fingerprint_hash     VARCHAR(64) NOT NULL UNIQUE, -- HMAC-SHA256 dedup
+    encrypted_payload    TEXT NOT NULL,               -- AES-256-GCM encrypted key/token
+    credential_file_name VARCHAR(255),
+    declared_quota_usd   NUMERIC(18, 6) NOT NULL DEFAULT 0,
+    tier                 VARCHAR(32),
+    tpm                  INT NOT NULL DEFAULT 100000,
+    rpm                  INT NOT NULL DEFAULT 60,
+    concurrency          INT NOT NULL DEFAULT 8,
+    account_mode         VARCHAR(24) NOT NULL DEFAULT 'normal',
+    proxy_type           VARCHAR(24) NOT NULL DEFAULT 'bind_multi',
+    proxy_region         VARCHAR(32) DEFAULT 'US',
+    proxy_url            VARCHAR(255),
+    upstream_method      VARCHAR(24) DEFAULT 'direct',
+    remark               VARCHAR(255),
+    status               VARCHAR(24) NOT NULL DEFAULT 'submitted',
+    status_message       VARCHAR(255),
+    current_upstream_id  BIGINT REFERENCES upstreams(id),
+    upstream_name        VARCHAR(64),
+    upstream_channel_id  VARCHAR(128),
+    virtual_key          VARCHAR(128),
+    sync_mode            VARCHAR(24),
+    matched_up_price     NUMERIC(18, 6) NOT NULL DEFAULT 0,
+    total_consumed_usd   NUMERIC(18, 6) NOT NULL DEFAULT 0,
+    total_earned_cny     NUMERIC(18, 6) NOT NULL DEFAULT 0,
+    last_polled_at       TIMESTAMPTZ,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_resources_user_status ON resources(user_id, status);
 CREATE INDEX idx_resources_upstream ON resources(current_upstream_id, status);
+CREATE INDEX idx_resources_virtual_key ON resources(virtual_key);
 
 CREATE TABLE resource_dispatch_logs (
     id              BIGSERIAL PRIMARY KEY,
@@ -116,7 +147,11 @@ CREATE TABLE usage_records (
     supplier_cny        NUMERIC(18, 6) NOT NULL,
     agent_commission    NUMERIC(18, 6) NOT NULL,
     platform_profit     NUMERIC(18, 6) NOT NULL,
-    settlement_status   VARCHAR(24) NOT NULL DEFAULT 'pending',
+    input_tokens        BIGINT NOT NULL DEFAULT 0,
+    output_tokens       BIGINT NOT NULL DEFAULT 0,
+    cache_tokens        BIGINT NOT NULL DEFAULT 0,
+    clawback_cny        NUMERIC(18, 6) NOT NULL DEFAULT 0,
+    settlement_status   VARCHAR(24) NOT NULL DEFAULT 'pending', -- pending | settled | clawed_back
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

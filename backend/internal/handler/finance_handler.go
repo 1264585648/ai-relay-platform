@@ -38,6 +38,13 @@ func (h *FinanceHandler) Overview(c *gin.Context) {
 	}
 	wq.Find(&withdrawals)
 
+	var usageRecords []model.UsageRecord
+	uq := h.db.Order("id desc").Limit(50)
+	if u.Role != model.RoleAdmin {
+		uq = uq.Where("user_id = ?", u.ID)
+	}
+	uq.Find(&usageRecords)
+
 	var platformProfit float64
 	if u.Role == model.RoleAdmin {
 		var pAcc model.LedgerAccount
@@ -51,11 +58,16 @@ func (h *FinanceHandler) Overview(c *gin.Context) {
 		"platform_profit": platformProfit,
 		"ledger_entries":  entries,
 		"withdrawals":     withdrawals,
+		"usage_records":   usageRecords,
 	})
 }
 
 func (h *FinanceHandler) TriggerSettlement(c *gin.Context) {
-	count, total, err := h.ledgerSvc.SettlePendingBalances()
+	var req struct {
+		ForceAll bool `json:"force_all"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	count, total, err := h.ledgerSvc.SettlePendingBalancesWithOption(req.ForceAll)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -64,6 +76,23 @@ func (h *FinanceHandler) TriggerSettlement(c *gin.Context) {
 		"settled_accounts": count,
 		"settled_amount":   total,
 	})
+}
+
+func (h *FinanceHandler) Clawback(c *gin.Context) {
+	var req struct {
+		UsageID uint    `json:"usage_id" binding:"required"`
+		Amount  float64 `json:"amount"`
+		Reason  string  `json:"reason" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写完整的风控冲正参数"})
+		return
+	}
+	if err := h.ledgerSvc.ClawbackUsage(req.UsageID, req.Amount, req.Reason); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 func (h *FinanceHandler) RequestWithdrawal(c *gin.Context) {

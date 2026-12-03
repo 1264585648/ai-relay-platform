@@ -3,6 +3,8 @@ package handler
 import (
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"ai-relay-platform/internal/crypto"
 	"ai-relay-platform/internal/model"
@@ -14,12 +16,46 @@ import (
 func CORSMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Access-Control-Allow-Origin", "*")
-		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Api-Key, anthropic-version")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
+		c.Next()
+	}
+}
+
+// RateLimitMiddleware provides a lightweight per-IP sliding-window limiter for auth routes.
+func RateLimitMiddleware(maxPerMinute int) gin.HandlerFunc {
+	var mu sync.Mutex
+	buckets := make(map[string][]time.Time)
+
+	return func(c *gin.Context) {
+		if maxPerMinute <= 0 {
+			c.Next()
+			return
+		}
+		ip := c.ClientIP()
+		now := time.Now()
+		cutoff := now.Add(-time.Minute)
+
+		mu.Lock()
+		hits := buckets[ip]
+		kept := hits[:0]
+		for _, t := range hits {
+			if t.After(cutoff) {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) >= maxPerMinute {
+			buckets[ip] = kept
+			mu.Unlock()
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": "请求过于频繁，请 1 分钟后再试"})
+			return
+		}
+		buckets[ip] = append(kept, now)
+		mu.Unlock()
 		c.Next()
 	}
 }

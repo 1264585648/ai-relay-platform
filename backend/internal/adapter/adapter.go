@@ -22,6 +22,10 @@ type PushRequest struct {
 	ResourceType     string
 	Category         string
 	CredentialToPush string
+	// CredentialFileName/ContentType are used by supplier APIs that accept
+	// JSON, TXT or ZIP imports. They are optional for normal token imports.
+	CredentialFileName    string
+	CredentialContentType string
 	DeclaredQuotaUSD float64
 	Tier             string
 	TPM              int
