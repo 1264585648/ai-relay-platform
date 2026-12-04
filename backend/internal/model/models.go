@@ -78,7 +78,7 @@ type PlatformPricing struct {
 	ID           uint      `gorm:"primaryKey" json:"id"`
 	ResourceType string    `gorm:"uniqueIndex;size:32;not null" json:"resource_type"`
 	DisplayName  string    `gorm:"size:64;not null" json:"display_name"`
-	Category     string    `gorm:"size:24;not null" json:"category"` // api_key | cloud_iam | sub_account
+	Category     string    `gorm:"size:24;not null" json:"category"`                         // api_key | cloud_iam | sub_account
 	PricingMode  string    `gorm:"size:24;not null;default:cny_per_usd" json:"pricing_mode"` // discount | cny_per_usd
 	DiscountPct  float64   `gorm:"not null;default:0" json:"discount_pct"`                   // e.g. 85.0 for 85%
 	ExchangeRate float64   `gorm:"not null;default:6.72" json:"exchange_rate"`               // e.g. 6.72
@@ -93,6 +93,7 @@ type Upstream struct {
 	SyncMode            string    `gorm:"size:24;not null;default:proxy" json:"sync_mode"` // proxy | push
 	Endpoint            string    `gorm:"size:255;not null" json:"endpoint"`
 	EncryptedCredential string    `gorm:"type:text" json:"-"`
+	HasCredential       bool      `gorm:"-" json:"has_credential"`
 	CreditLimit         float64   `gorm:"not null;default:10000" json:"credit_limit"`
 	UnsettledAmount     float64   `gorm:"not null;default:0" json:"unsettled_amount"`
 	CreditScore         float64   `gorm:"not null;default:90" json:"credit_score"`
@@ -117,53 +118,58 @@ type UpstreamQuote struct {
 }
 
 type ProxyNode struct {
-	ID              uint      `gorm:"primaryKey" json:"id"`
-	UserID          uint      `gorm:"index;not null" json:"user_id"`
-	Protocol        string    `gorm:"size:16;not null;default:socks5" json:"protocol"` // http | socks5
-	Address         string    `gorm:"uniqueIndex;size:255;not null" json:"address"`
-	Region          string    `gorm:"size:32;not null;default:US" json:"region"`
-	Status          string    `gorm:"size:24;not null;default:idle" json:"status"` // idle | bound | unhealthy
-	BoundResourceID *uint     `gorm:"index" json:"bound_resource_id"`
+	ID              uint       `gorm:"primaryKey" json:"id"`
+	UserID          uint       `gorm:"index;not null" json:"user_id"`
+	Protocol        string     `gorm:"size:16;not null;default:socks5" json:"protocol"` // http | socks5
+	Address         string     `gorm:"uniqueIndex;size:255;not null" json:"address"`
+	Region          string     `gorm:"size:32;not null;default:US" json:"region"`
+	Status          string     `gorm:"size:24;not null;default:idle" json:"status"` // idle | bound | unhealthy
+	BoundResourceID *uint      `gorm:"index" json:"bound_resource_id"`
 	LastCheckedAt   *time.Time `json:"last_checked_at"`
-	FailureCount    int       `gorm:"not null;default:0" json:"failure_count"`
-	LastError       string    `gorm:"size:255" json:"last_error"`
-	CreatedAt       time.Time `json:"created_at"`
+	FailureCount    int        `gorm:"not null;default:0" json:"failure_count"`
+	LastError       string     `gorm:"size:255" json:"last_error"`
+	CreatedAt       time.Time  `json:"created_at"`
 }
 
 type Resource struct {
-	ID                uint       `gorm:"primaryKey" json:"id"`
-	UserID            uint       `gorm:"index;not null" json:"user_id"`
-	Username          string     `gorm:"size:64" json:"username"`
-	ResourceType      string     `gorm:"index;size:32;not null" json:"resource_type"`
-	Category          string     `gorm:"size:24;not null" json:"category"` // api_key | cloud_iam | sub_account
-	MaskedCredential  string     `gorm:"size:64;not null" json:"masked_credential"`
-	FingerprintHash   string     `gorm:"uniqueIndex;size:64;not null" json:"-"`
-	EncryptedPayload  string     `gorm:"type:text;not null" json:"-"`
-	CredentialFileName string    `gorm:"size:255" json:"-"`
-	DeclaredQuotaUSD  float64    `gorm:"not null;default:0" json:"declared_quota_usd"`
-	Tier              string     `gorm:"size:32" json:"tier"`
-	TPM               int        `gorm:"not null;default:100000" json:"tpm"`
-	RPM               int        `gorm:"not null;default:60" json:"rpm"`
-	Concurrency       int        `gorm:"not null;default:8" json:"concurrency"`
-	AccountMode       string     `gorm:"size:24;not null;default:normal" json:"account_mode"`       // normal | fast
-	ProxyType         string     `gorm:"size:24;not null;default:bind_multi" json:"proxy_type"`     // bind_multi | bind_single | bind_custom
-	ProxyRegion       string     `gorm:"size:32;default:US" json:"proxy_region"`
-	ProxyURL          string     `gorm:"size:255" json:"proxy_url"`
-	UpstreamMethod    string     `gorm:"size:24;default:direct" json:"upstream_method"` // direct | cli | cli2
-	Remark            string     `gorm:"size:255" json:"remark"`
-	Status            string     `gorm:"index;size:24;not null;default:submitted" json:"status"`
-	StatusMessage     string     `gorm:"size:255" json:"status_message"`
-	CurrentUpstreamID *uint      `gorm:"index" json:"current_upstream_id"`
-	UpstreamName      string     `gorm:"size:64" json:"upstream_name"`
-	UpstreamChannelID string     `gorm:"size:128" json:"upstream_channel_id"`
-	VirtualKey        string     `gorm:"size:128" json:"virtual_key"`
-	SyncMode          string     `gorm:"size:24" json:"sync_mode"`
-	MatchedUpPrice    float64    `gorm:"not null;default:0" json:"matched_up_price"`
-	TotalConsumedUSD  float64    `gorm:"not null;default:0" json:"total_consumed_usd"`
-	TotalEarnedCNY    float64    `gorm:"not null;default:0" json:"total_earned_cny"`
-	LastPolledAt      *time.Time `json:"last_polled_at"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	ID                 uint    `gorm:"primaryKey" json:"id"`
+	UserID             uint    `gorm:"index;not null" json:"user_id"`
+	Username           string  `gorm:"size:64" json:"username"`
+	ResourceType       string  `gorm:"index;size:32;not null" json:"resource_type"`
+	Category           string  `gorm:"size:24;not null" json:"category"` // api_key | cloud_iam | sub_account
+	MaskedCredential   string  `gorm:"size:64;not null" json:"masked_credential"`
+	FingerprintHash    string  `gorm:"uniqueIndex;size:64;not null" json:"-"`
+	EncryptedPayload   string  `gorm:"type:text;not null" json:"-"`
+	CredentialFileName string  `gorm:"size:255" json:"-"`
+	DeclaredQuotaUSD   float64 `gorm:"not null;default:0" json:"declared_quota_usd"`
+	Tier               string  `gorm:"size:32" json:"tier"`
+	TPM                int     `gorm:"not null;default:100000" json:"tpm"`
+	RPM                int     `gorm:"not null;default:60" json:"rpm"`
+	Concurrency        int     `gorm:"not null;default:8" json:"concurrency"`
+	AccountMode        string  `gorm:"size:24;not null;default:normal" json:"account_mode"`   // normal | fast
+	ProxyType          string  `gorm:"size:24;not null;default:bind_multi" json:"proxy_type"` // bind_multi | bind_single | bind_custom
+	ProxyRegion        string  `gorm:"size:32;default:US" json:"proxy_region"`
+	ProxyURL           string  `gorm:"size:255" json:"proxy_url"`
+	UpstreamMethod     string  `gorm:"size:24;default:direct" json:"upstream_method"` // direct | cli | cli2
+	Remark             string  `gorm:"size:255" json:"remark"`
+	Status             string  `gorm:"index;size:24;not null;default:submitted" json:"status"`
+	StatusMessage      string  `gorm:"size:255" json:"status_message"`
+	CurrentUpstreamID  *uint   `gorm:"index" json:"current_upstream_id"`
+	UpstreamName       string  `gorm:"size:64" json:"upstream_name"`
+	UpstreamChannelID  string  `gorm:"size:128" json:"upstream_channel_id"`
+	VirtualKey         string  `gorm:"size:128" json:"virtual_key"`
+	SyncMode           string  `gorm:"size:24" json:"sync_mode"`
+	MatchedUpPrice     float64 `gorm:"not null;default:0" json:"matched_up_price"`
+	TotalConsumedUSD   float64 `gorm:"not null;default:0" json:"total_consumed_usd"`
+	TotalEarnedCNY     float64 `gorm:"not null;default:0" json:"total_earned_cny"`
+	// Proxy-mode reconciliation: TotalConsumedUSD is our own gateway metering;
+	// UpstreamReportedUSD is what the upstream claims it consumed.
+	UpstreamReportedUSD float64    `gorm:"not null;default:0" json:"upstream_reported_usd"`
+	ReconcileBaseUSD    float64    `gorm:"not null;default:0" json:"reconcile_base_usd"` // local total when bound to current upstream
+	ReconcileAlert      bool       `gorm:"not null;default:false" json:"reconcile_alert"`
+	LastPolledAt        *time.Time `json:"last_polled_at"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 type ResourceDispatchLog struct {

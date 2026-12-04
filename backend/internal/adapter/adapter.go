@@ -26,18 +26,18 @@ type PushRequest struct {
 	// JSON, TXT or ZIP imports. They are optional for normal token imports.
 	CredentialFileName    string
 	CredentialContentType string
-	DeclaredQuotaUSD float64
-	Tier             string
-	TPM              int
-	RPM              int
-	Concurrency      int
-	AccountMode      string
-	ProxyType        string
-	ProxyRegion      string
-	ProxyURL         string
-	UpstreamMethod   string
-	DiscountPct      float64
-	Remark           string
+	DeclaredQuotaUSD      float64
+	Tier                  string
+	TPM                   int
+	RPM                   int
+	Concurrency           int
+	AccountMode           string
+	ProxyType             string
+	ProxyRegion           string
+	ProxyURL              string
+	UpstreamMethod        string
+	DiscountPct           float64
+	Remark                string
 }
 
 type PushResult struct {

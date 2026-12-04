@@ -1,52 +1,66 @@
-# AI Relay Hub — 官Key / 订阅跑付号收单中转与结算平台 (MVP)
+# AI Relay Hub v2 — 官Key / 云IAM / 订阅号 收单中转、比价与结算平台
 
-基于 **Go (Gin + GORM)** + **React 18 (Vite + Tailwind CSS)** 搭建的完整可运行 MVP，打通了从**用户注册 → 发展代理级差定价 → 多上游询价与比价路由 → 上号/上Key（加密去重） → 同步上游（支持轻反代虚拟Key / 直推） → 定时轮询消耗 → 复式账本自动分润与 T+N 提现结算**的完整闭环。
-
-## 目录结构
-
-```text
-ai-relay-platform/
-├── docs/
-│   └── postgres_schema.sql      # 生产级 PostgreSQL DDL（NUMERIC(18,6) 金融精度）
-├── backend/                     # Go 后端服务（内含 2 个真实 HTTP Mock 上游台子 + New-API 适配器）
-│   ├── cmd/server/main.go
-│   └── internal/
-│       ├── adapter/             # UpstreamAdapter 接口：mock_http / new_api / local_proxy（阶段二直连大厂）
-│       ├── crypto/              # AES-256-GCM 凭证加密 + HMAC-SHA256 查重指纹 + JWT
-│       ├── database/            # 纯 Go SQLite（免 CGO）+ PostgreSQL 双支持 & 种子数据
-│       ├── handler/             # RESTful API 控制器
-│       ├── mockupstream/        # 内置 2 个模拟上游台子（动态报价、接单、模拟消耗、下架）
-│       ├── model/               # 核心领域模型
-│       └── service/             # 代理分销、比价路由、资源调度、复式账本、后台轮询引擎
-└── frontend/                    # React + TypeScript + Tailwind 多角色工作台
-```
+Go (Gin + GORM) + React 18 (Vite + Tailwind)。打通：用户注册 → 多级代理级差定价 → 多上游询价比价 → 上号（加密、去重、测活）→ 同步上游（轻反代虚拟 Key / 直推）→ 计量与轮询 → 对账 → 复式账本分润 → T+N 解冻 → 提现。
 
 ## 快速启动
 
-### 1. 启动后端（端口 8080）
 ```powershell
-cd D:\projects\ai-relay-platform\backend
-.\server.exe
-# 或使用 go run ./cmd/server
+# 后端 (8080)：内置 SQLite + 2 个仿真上游 + 仿真 LLM，零配置
+cd backend; go run ./cmd/server
+
+# 前端 (5173)
+cd frontend; pnpm install; pnpm dev
 ```
 
-### 2. 启动前端（端口 5173）
+| 角色 | 用户名 / 密码 | 说明 |
+| :--- | :--- | :--- |
+| 平台运营 | `admin` / `admin123` | 上游配置与连通测试、T+N 解冻、冲正扣款、提现审核、代理探活 |
+| 代理商 | `agent_alpha` / `agent123` | 邀请码 `AGENT888`，配置下级级差单价 |
+| 供货商 | `supplier_demo` / `user123` | 批量上号、查看收益与提现 |
+
+## 核心设计
+
+### 计量口径（避免重复入账）
+| 同步模式 | 权威计量来源 | 上游上报数据的作用 |
+| :--- | :--- | :--- |
+| `proxy` 轻反代（官 Key） | 本平台 `/v1` 网关逐请求计量（Token → USD） | **只做对账**：存入 `upstream_reported_usd`，少报超阈值即 `reconcile_alert` 并写审计日志 |
+| `push` 直推（订阅号/IAM/上游不支持反代） | 定时轮询上游累计消耗快照 | 直接入账 |
+
+- 所有入账都在事务内对资源行加锁后计算增量（`RecordIncrementalUsage` / 快照模式自动求差），并发请求不会丢更新或重复记账；支持幂等键（网关可透传客户端 `Idempotency-Key`）。
+- SQLite 下连接池限制为 1（单写者），生产使用 PostgreSQL（`SELECT ... FOR UPDATE`）。
+- 改派到新上游时记录 `reconcile_base_usd`，避免累计值与新上游计数器比较产生误报。
+
+### 轻反代网关
+`POST /v1/chat/completions` · `/v1/responses` · `/v1/messages`（`Authorization: Bearer sk-relay-...` 或 `x-api-key`）。网关解密真实 Key、经资源绑定代理（HTTP/SOCKS5）转发，支持 SSE 流式（Anthropic 的 input/output token 分散在不同事件中，已合并计量）。真实 Key 不会离开本平台。
+
+开发模式（`ENABLE_MOCK_SERVERS=true` 且未设置 `RELAY_PROXY_BASE_URL`）下网关流量走内置仿真 LLM `/mock-llm/v1/*`；仿真上游 A 会真的拿虚拟 Key 调用网关，并**故意少报 10%**，用于演示对账告警。
+
+### 上游适配器
+| Adapter | 对接对象 | 能力 |
+| :--- | :--- | :--- |
+| `lk999_openapi` | token.lk999.ai `/api/v1/openapi` | 官 Key / Vertex ADC / Bedrock / Azure 上号，metrics 状态同步，bill 账单 |
+| `g1_supplier` | gm.agentdata.vip `/api/supplier`（`yfp_` Key） | RT / 文件导入、Kiro 多凭证、diagnose、用量、下架 |
+| `starcalc_004` | 004.console.gold | 登录会话缓存、空位查询、SK 上号、树状结算对账（拒绝 SOCKS5） |
+| `new_api` | New-API / One-API | 渠道创建、`used_quota/500000` 计量 |
+| `local_proxy` | 阶段二自营号池 | 直连大厂预留 |
+
+种子数据中的真实上游为 `standby` 模板：运营在「上游台子」卡片点 **配置** 填入 Base URL 与凭证（AES-256-GCM 加密存储）→ **测连通** → **启用**。
+
+## 主要配置（`.env` 或环境变量）
+| 变量 | 默认 | 说明 |
+| :--- | :--- | :--- |
+| `APP_ENV` | development | `production` 时强制校验密钥强度 |
+| `DB_DRIVER` / `DB_DSN` | sqlite / ai_relay.db | 生产用 `postgres`，DDL 见 `docs/postgres_schema.sql` |
+| `JWT_SECRET` / `MASTER_ENCRYPT_KEY` / `FINGERPRINT_SECRET` | 开发默认值 | 生产必须替换（加密主密钥 32 字节） |
+| `RELAY_PROXY_BASE_URL` | 空 | 网关统一转发地址；空则按厂商默认官方地址 |
+| `RELAY_USE_MOCK_LLM` | true | 开发模式下无转发地址时使用仿真 LLM |
+| `RECONCILE_TOLERANCE_PCT` / `RECONCILE_TOLERANCE_USD` | 3 / 0.5 | 少报超过 max(百分比, 金额) 告警 |
+| `ENABLE_CREDENTIAL_PROBE` | false | 上号时真实测活 |
+| `ENABLE_PROXY_HEALTH_CHECK` | false | 代理定时探活与故障迁移 |
+| `POLL_INTERVAL_SEC` / `QUOTE_INTERVAL_SEC` | 20 / 30 | 轮询 / 询价周期 |
+
+## 测试
 ```powershell
-cd D:\projects\ai-relay-platform\frontend
-pnpm dev
+cd backend; go test ./...
 ```
-打开浏览器访问 `http://localhost:5173`。
-
-## 默认体验账号
-
-| 角色 | 用户名 | 密码 | 邀请码 | 说明 |
-| :--- | :--- | :--- | :--- | :--- |
-| **平台运营** | `admin` | `admin123` | `ADMIN001` | 上游接入管理、T+N 结算解冻、提现打款审核、平台毛利看板 |
-| **代理商** | `agent_alpha` | `agent123` | `AGENT888` | 发展下级、配置级差单价（每美元赚取差价佣金） |
-| **供货商** | `supplier_demo` | `user123` | `SUP001` | 绑定在 `agent_alpha` 名下，提交官 Key / 订阅号并查看收益提现 |
-
-## 推荐端到端体验路径
-1. 用 `supplier_demo` 登录 → 进入 **「上号 / 资源池」** → 点击「生成测试凭证」→「提交并上号」（系统自动验活、查重、比价并同步至最优上游）。
-2. 点击 **「手动轮询一次消耗金额」**（或等待后台 20 秒自动轮询），观察消耗 USD 与收益 CNY 实时增长。
-3. 切换 `agent_alpha` 登录 → 进入 **「账本与结算」**，可以看到自动拆出的**代理级差佣金流水**。
-4. 切换 `admin` 登录 → 进入 **「账本与结算」**，点击 **「运营一键执行 T+N 结算解冻」**，查看平台毛利，并审核下级提交的提现单。
+包含：适配器协议、网关计量与流式合并、幂等重试、并发入账无丢失、快照去重、对账阈值、T+N 到期解冻、冲正、代理故障迁移、测活，以及一个启动完整服务的端到端用例（上号 → 轻反代派单 → 仿真上游经网关跑量 → 对账告警）。

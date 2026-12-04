@@ -38,41 +38,41 @@ func (h *ResourceHandler) Submit(c *gin.Context) {
 func (h *ResourceHandler) SubmitBatch(c *gin.Context) {
 	u := CurrentUser(c)
 	var req struct {
-		ResourceType     string  `json:"resource_type" binding:"required"`
-		CredentialsText  string  `json:"credentials_text" binding:"required"`
-		CredentialFileName string `json:"credential_file_name"`
-		DeclaredQuotaUSD float64 `json:"declared_quota_usd"`
-		Tier             string  `json:"tier"`
-		TPM              int     `json:"tpm"`
-		RPM              int     `json:"rpm"`
-		Concurrency      int     `json:"concurrency"`
-		AccountMode      string  `json:"account_mode"`
-		ProxyType        string  `json:"proxy_type"`
-		ProxyRegion      string  `json:"proxy_region"`
-		ProxyURL         string  `json:"proxy_url"`
-		UpstreamMethod   string  `json:"upstream_method"`
-		Remark           string  `json:"remark"`
-		AutoDispatch     bool    `json:"auto_dispatch"`
+		ResourceType       string  `json:"resource_type" binding:"required"`
+		CredentialsText    string  `json:"credentials_text" binding:"required"`
+		CredentialFileName string  `json:"credential_file_name"`
+		DeclaredQuotaUSD   float64 `json:"declared_quota_usd"`
+		Tier               string  `json:"tier"`
+		TPM                int     `json:"tpm"`
+		RPM                int     `json:"rpm"`
+		Concurrency        int     `json:"concurrency"`
+		AccountMode        string  `json:"account_mode"`
+		ProxyType          string  `json:"proxy_type"`
+		ProxyRegion        string  `json:"proxy_region"`
+		ProxyURL           string  `json:"proxy_url"`
+		UpstreamMethod     string  `json:"upstream_method"`
+		Remark             string  `json:"remark"`
+		AutoDispatch       bool    `json:"auto_dispatch"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误: " + err.Error()})
 		return
 	}
 	base := service.SubmitResourceReq{
-		ResourceType:     req.ResourceType,
+		ResourceType:       req.ResourceType,
 		CredentialFileName: req.CredentialFileName,
-		DeclaredQuotaUSD: req.DeclaredQuotaUSD,
-		Tier:             req.Tier,
-		TPM:              req.TPM,
-		RPM:              req.RPM,
-		Concurrency:      req.Concurrency,
-		AccountMode:      req.AccountMode,
-		ProxyType:        req.ProxyType,
-		ProxyRegion:      req.ProxyRegion,
-		ProxyURL:         req.ProxyURL,
-		UpstreamMethod:   req.UpstreamMethod,
-		Remark:           req.Remark,
-		AutoDispatch:     req.AutoDispatch,
+		DeclaredQuotaUSD:   req.DeclaredQuotaUSD,
+		Tier:               req.Tier,
+		TPM:                req.TPM,
+		RPM:                req.RPM,
+		Concurrency:        req.Concurrency,
+		AccountMode:        req.AccountMode,
+		ProxyType:          req.ProxyType,
+		ProxyRegion:        req.ProxyRegion,
+		ProxyURL:           req.ProxyURL,
+		UpstreamMethod:     req.UpstreamMethod,
+		Remark:             req.Remark,
+		AutoDispatch:       req.AutoDispatch,
 	}
 	result := h.resourceSvc.SubmitBatch(c.Request.Context(), u, base, req.CredentialsText)
 	c.JSON(http.StatusOK, result)

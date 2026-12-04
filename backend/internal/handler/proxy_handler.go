@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -179,8 +180,9 @@ func (h *ProxyHandler) RelayGateway(c *gin.Context) {
 	defer resp.Body.Close()
 
 	contentType := resp.Header.Get("Content-Type")
+	idemKey := relayIdempotencyKey(&res, c.GetHeader("Idempotency-Key"))
 	if reqMeta.Stream && strings.Contains(strings.ToLower(contentType), "text/event-stream") {
-		h.streamAndMeter(c, resp, &res, reqMeta.Model)
+		h.streamAndMeter(c, resp, &res, reqMeta.Model, idemKey)
 		return
 	}
 
@@ -192,7 +194,9 @@ func (h *ProxyHandler) RelayGateway(c *gin.Context) {
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		usage := extractTokenUsage(respBytes)
-		h.meterTokens(&res, reqMeta.Model, usage)
+		if err := h.meterTokens(&res, reqMeta.Model, usage, idemKey); err != nil {
+			c.Header("X-Relay-Ledger-Error", "usage record failed")
+		}
 	}
 
 	if contentType != "" {
@@ -201,7 +205,15 @@ func (h *ProxyHandler) RelayGateway(c *gin.Context) {
 	c.Data(resp.StatusCode, contentType, respBytes)
 }
 
-func (h *ProxyHandler) streamAndMeter(c *gin.Context, resp *http.Response, res *model.Resource, modelName string) {
+func relayIdempotencyKey(res *model.Resource, clientKey string) string {
+	clientKey = strings.TrimSpace(clientKey)
+	if clientKey != "" && len(clientKey) <= 80 {
+		return fmt.Sprintf("relay_%d_%s", res.ID, clientKey)
+	}
+	return "relay_" + uuid.NewString()
+}
+
+func (h *ProxyHandler) streamAndMeter(c *gin.Context, resp *http.Response, res *model.Resource, modelName, idemKey string) {
 	c.Status(resp.StatusCode)
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
@@ -223,34 +235,43 @@ func (h *ProxyHandler) streamAndMeter(c *gin.Context, resp *http.Response, res *
 		if bytes.HasPrefix(trimmed, []byte("data:")) {
 			payload := bytes.TrimSpace(bytes.TrimPrefix(trimmed, []byte("data:")))
 			if len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) {
-				u := extractTokenUsage(payload)
-				if u.InputTokens > 0 || u.OutputTokens > 0 || u.CacheTokens > 0 {
-					usage = u
-				}
+				// Anthropic reports input tokens in message_start and output
+				// tokens in message_delta, so keep the max of each field.
+				usage = mergeTokenUsage(usage, extractTokenUsage(payload))
 			}
 		}
 	}
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		h.meterTokens(res, modelName, usage)
+		_ = h.meterTokens(res, modelName, usage, idemKey)
 	}
 }
 
-func (h *ProxyHandler) meterTokens(res *model.Resource, modelName string, usage service.TokenUsage) {
+func mergeTokenUsage(a, b service.TokenUsage) service.TokenUsage {
+	if b.InputTokens > a.InputTokens {
+		a.InputTokens = b.InputTokens
+	}
+	if b.OutputTokens > a.OutputTokens {
+		a.OutputTokens = b.OutputTokens
+	}
+	if b.CacheTokens > a.CacheTokens {
+		a.CacheTokens = b.CacheTokens
+	}
+	return a
+}
+
+func (h *ProxyHandler) meterTokens(res *model.Resource, modelName string, usage service.TokenUsage, idemKey string) error {
 	if h.ledgerSvc == nil {
-		return
+		return nil
 	}
 	costUSD := estimateUsageUSD(modelName, usage, h.cfg.UsageTokenUSDPer1K)
 	if costUSD <= 0 {
-		return
+		return nil
 	}
-	// Reload latest total_consumed_usd to avoid stale snapshot races
-	var fresh model.Resource
-	if err := h.db.First(&fresh, res.ID).Error; err == nil {
-		res = &fresh
-	}
-	idemKey := "relay_" + uuid.NewString()
-	_, _ = h.ledgerSvc.RecordUsageAndSplitWithTokens(res, idemKey, res.TotalConsumedUSD, res.TotalConsumedUSD+costUSD, usage)
+	// The delta is applied inside a locked transaction, so concurrent requests
+	// on the same virtual key never overwrite each other's totals.
+	_, err := h.ledgerSvc.RecordIncrementalUsage(res.ID, idemKey, costUSD, usage)
+	return err
 }
 
 func (h *ProxyHandler) resolveTargetURL(res *model.Resource, reqPath string) string {

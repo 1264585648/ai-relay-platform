@@ -58,6 +58,11 @@ export const OverviewPanel: React.FC<Props> = ({
             ${Number(stats?.total_usd ?? 0).toFixed(2)}
           </div>
           <div className="mt-1 text-xs text-slate-500">含已退役账号历史产值（不丢失）</div>
+          {Number(stats?.reconcile_alerts ?? 0) > 0 && (
+            <div className="mt-1.5 text-xs text-rose-400">
+              ⚠ {stats.reconcile_alerts} 个资源上游少报（对账告警）
+            </div>
+          )}
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">

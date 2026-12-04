@@ -153,6 +153,12 @@ func (h *FinanceHandler) DashboardStats(c *gin.Context) {
 	}
 
 	accounts, _ := h.ledgerSvc.GetUserAccounts(u.ID)
+	var reconcileAlerts int64
+	aq := h.db.Model(&model.Resource{}).Where("reconcile_alert = ?", true)
+	if u.Role != model.RoleAdmin {
+		aq = aq.Where("user_id = ?", u.ID)
+	}
+	aq.Count(&reconcileAlerts)
 	var platformProfit float64
 	if u.Role == model.RoleAdmin {
 		var pAcc model.LedgerAccount
@@ -168,5 +174,6 @@ func (h *FinanceHandler) DashboardStats(c *gin.Context) {
 		"total_usd":         totalUSD,
 		"accounts":          accounts,
 		"platform_profit":   platformProfit,
+		"reconcile_alerts":  reconcileAlerts,
 	})
 }

@@ -24,6 +24,9 @@ func setupTestDB(t *testing.T) (*gorm.DB, *config.Config) {
 	if err != nil {
 		t.Fatalf("sqlite open failed: %v", err)
 	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1) // keep a single shared :memory: connection
+	}
 	if err := db.AutoMigrate(
 		&model.User{},
 		&model.PlatformPricing{},

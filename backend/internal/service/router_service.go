@@ -41,10 +41,33 @@ func (s *RouterService) RefreshAllQuotes(ctx context.Context) (int, error) {
 	}
 	updated := 0
 	for i := range upstreams {
-		up := upstreams[i]
+		n, err := s.refreshUpstream(ctx, &upstreams[i])
+		if err != nil {
+			log.Printf("[RFQ] Upstream %s quote fetch error: %v", upstreams[i].Name, err)
+			continue
+		}
+		updated += n
+	}
+	return updated, nil
+}
+
+// TestUpstream performs a live connectivity/auth check against one upstream
+// (regardless of its status) by fetching its quotes, and stores any results.
+func (s *RouterService) TestUpstream(ctx context.Context, upstreamID uint) (int, error) {
+	var up model.Upstream
+	if err := s.db.First(&up, upstreamID).Error; err != nil {
+		return 0, errors.New("上游不存在")
+	}
+	return s.refreshUpstream(ctx, &up)
+}
+
+func (s *RouterService) refreshUpstream(ctx context.Context, upPtr *model.Upstream) (int, error) {
+	up := *upPtr
+	updated := 0
+	{
 		adp, err := s.registry.Get(up.AdapterType)
 		if err != nil {
-			continue
+			return 0, err
 		}
 		cred := ""
 		if up.EncryptedCredential != "" {
@@ -52,8 +75,7 @@ func (s *RouterService) RefreshAllQuotes(ctx context.Context) (int, error) {
 		}
 		quotes, err := adp.FetchQuotes(ctx, &up, cred)
 		if err != nil {
-			log.Printf("[RFQ] Upstream %s quote fetch error: %v", up.Name, err)
-			continue
+			return 0, err
 		}
 		for _, q := range quotes {
 			pricingMode := q.PricingMode

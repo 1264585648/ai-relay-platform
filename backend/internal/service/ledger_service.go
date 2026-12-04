@@ -27,86 +27,116 @@ func NewLedgerService(db *gorm.DB, authSvc *AuthService) *LedgerService {
 	return &LedgerService{db: db, authSvc: authSvc}
 }
 
-// RecordUsageAndSplit settles incremental USD consumption idempotently into pending accounts
-// along the user -> agent spread hierarchy -> platform profit.
+// RecordUsageAndSplit records a cumulative usage snapshot reported by an
+// upstream poller. The delta is computed inside the transaction against the
+// freshly locked resource row, so concurrent writers can never double-credit
+// or overwrite each other's totals. prevUSD is kept for API compatibility.
 func (s *LedgerService) RecordUsageAndSplit(res *model.Resource, idempotencyKey string, prevUSD, currUSD float64) (*model.UsageRecord, error) {
-	if res.CurrentUpstreamID == nil {
-		return nil, errors.New("资源尚未绑定上游，无法记账")
-	}
-	deltaUSD := round6(currUSD - prevUSD)
-	if deltaUSD <= 0 {
-		return nil, nil
-	}
+	_ = prevUSD
+	return s.recordUsage(res.ID, idempotencyKey, 0, &currUSD, TokenUsage{})
+}
 
-	var existing model.UsageRecord
-	if err := s.db.Where("idempotency_key = ?", idempotencyKey).First(&existing).Error; err == nil {
-		return &existing, nil // Idempotent skip
-	}
+// RecordUsageAndSplitWithTokens is the snapshot variant that also stores token counts.
+func (s *LedgerService) RecordUsageAndSplitWithTokens(res *model.Resource, idempotencyKey string, prevUSD, currUSD float64, usage TokenUsage) (*model.UsageRecord, error) {
+	_ = prevUSD
+	return s.recordUsage(res.ID, idempotencyKey, 0, &currUSD, usage)
+}
 
-	var supplier model.User
-	if err := s.db.First(&supplier, res.UserID).Error; err != nil {
-		return nil, err
-	}
+// RecordIncrementalUsage adds deltaUSD on top of the current resource total.
+// It is used by the reverse-proxy gateway where each request is metered locally.
+func (s *LedgerService) RecordIncrementalUsage(resourceID uint, idempotencyKey string, deltaUSD float64, usage TokenUsage) (*model.UsageRecord, error) {
+	return s.recordUsage(resourceID, idempotencyKey, deltaUSD, nil, usage)
+}
 
-	var pp model.PlatformPricing
-	platformBasePrice := 0.45
-	if err := s.db.Where("resource_type = ?", res.ResourceType).First(&pp).Error; err == nil {
-		platformBasePrice = pp.BaseBuyPrice
-	}
+type agentCut struct {
+	AgentID uint
+	Amount  float64
+	Spread  float64
+}
 
-	upPrice := res.MatchedUpPrice
-	if upPrice <= 0 {
-		upPrice = platformBasePrice + 0.06
-	}
+func (s *LedgerService) recordUsage(resourceID uint, idempotencyKey string, deltaUSD float64, absoluteUSD *float64, usage TokenUsage) (*model.UsageRecord, error) {
+	var out *model.UsageRecord
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var existing []model.UsageRecord
+		if err := tx.Where("idempotency_key = ?", idempotencyKey).Limit(1).Find(&existing).Error; err != nil {
+			return err
+		}
+		if len(existing) > 0 {
+			out = &existing[0] // idempotent replay
+			return nil
+		}
 
-	// Calculate spread along ancestor chain
-	type agentCut struct {
-		AgentID uint
-		Amount  float64
-		Spread  float64
-	}
-	var cuts []agentCut
-	currentPrice := platformBasePrice
-	ancestors := ParseAncestorIDs(supplier.AncestorPath)
-	for _, aid := range ancestors {
-		var rule model.AgentPricingRule
-		if err := s.db.Where("agent_id = ? AND resource_type = ?", aid, res.ResourceType).First(&rule).Error; err == nil {
-			if rule.SubPrice > 0 && rule.SubPrice < currentPrice {
+		var res model.Resource
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&res, resourceID).Error; err != nil {
+			return err
+		}
+		if res.CurrentUpstreamID == nil {
+			return errors.New("资源尚未绑定上游，无法记账")
+		}
+		prevUSD := round6(res.TotalConsumedUSD)
+		delta := round6(deltaUSD)
+		if absoluteUSD != nil {
+			delta = round6(*absoluteUSD - prevUSD)
+		}
+		if delta <= 0 {
+			return nil
+		}
+		currUSD := round6(prevUSD + delta)
+
+		var supplier model.User
+		if err := tx.First(&supplier, res.UserID).Error; err != nil {
+			return err
+		}
+		platformBasePrice := 0.45
+		var pricing []model.PlatformPricing
+		if err := tx.Where("resource_type = ?", res.ResourceType).Limit(1).Find(&pricing).Error; err == nil && len(pricing) > 0 {
+			platformBasePrice = pricing[0].BaseBuyPrice
+		}
+		upPrice := res.MatchedUpPrice
+		if upPrice <= 0 {
+			upPrice = platformBasePrice + 0.06
+		}
+
+		// Spread pricing along the ancestor chain (root -> immediate parent).
+		var cuts []agentCut
+		currentPrice := platformBasePrice
+		for _, aid := range ParseAncestorIDs(supplier.AncestorPath) {
+			var rules []model.AgentPricingRule
+			if err := tx.Where("agent_id = ? AND resource_type = ?", aid, res.ResourceType).Limit(1).Find(&rules).Error; err != nil || len(rules) == 0 {
+				continue
+			}
+			if rule := rules[0]; rule.SubPrice > 0 && rule.SubPrice < currentPrice {
 				spread := round6(currentPrice - rule.SubPrice)
-				cuts = append(cuts, agentCut{
-					AgentID: aid,
-					Spread:  spread,
-					Amount:  round6(deltaUSD * spread),
-				})
+				cuts = append(cuts, agentCut{AgentID: aid, Spread: spread, Amount: round6(delta * spread)})
 				currentPrice = rule.SubPrice
 			}
 		}
-	}
 
-	supplierPrice := currentPrice
-	grossCNY := round6(deltaUSD * upPrice)
-	supplierCNY := round6(deltaUSD * supplierPrice)
-	var totalAgentCNY float64
-	for _, c := range cuts {
-		totalAgentCNY = round6(totalAgentCNY + c.Amount)
-	}
-	platformProfit := round6(grossCNY - supplierCNY - totalAgentCNY)
+		supplierPrice := currentPrice
+		grossCNY := round6(delta * upPrice)
+		supplierCNY := round6(delta * supplierPrice)
+		var totalAgentCNY float64
+		for _, c := range cuts {
+			totalAgentCNY = round6(totalAgentCNY + c.Amount)
+		}
+		platformProfit := round6(grossCNY - supplierCNY - totalAgentCNY)
 
-	var record model.UsageRecord
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		record = model.UsageRecord{
+		record := model.UsageRecord{
 			ResourceID:       res.ID,
 			UserID:           res.UserID,
 			UpstreamID:       *res.CurrentUpstreamID,
 			IdempotencyKey:   idempotencyKey,
 			PrevTotalUSD:     prevUSD,
 			CurrTotalUSD:     currUSD,
-			DeltaUSD:         deltaUSD,
+			DeltaUSD:         delta,
 			UpstreamPrice:    upPrice,
 			GrossCNY:         grossCNY,
 			SupplierCNY:      supplierCNY,
 			AgentCommission:  totalAgentCNY,
 			PlatformProfit:   platformProfit,
+			InputTokens:      usage.InputTokens,
+			OutputTokens:     usage.OutputTokens,
+			CacheTokens:      usage.CacheTokens,
 			SettlementStatus: "pending",
 		}
 		if err := tx.Create(&record).Error; err != nil {
@@ -114,64 +144,40 @@ func (s *LedgerService) RecordUsageAndSplit(res *model.Resource, idempotencyKey 
 		}
 
 		refID := fmt.Sprintf("usage_%d", record.ID)
-		// Credit supplier pending balance (T+N freeze)
 		if err := s.creditAccount(tx, res.UserID, model.AccTypePending, supplierCNY, "usage_earn", refID,
-			fmt.Sprintf("资源#%d 跑量 $%.2f @ %.3f元/刀 (冻结待结算)", res.ID, deltaUSD, supplierPrice)); err != nil {
+			fmt.Sprintf("资源#%d 跑量 $%.4f @ %.3f元/刀 (冻结待结算)", res.ID, delta, supplierPrice)); err != nil {
 			return err
 		}
-		// Credit each agent's spread commission to pending balance
 		for _, c := range cuts {
 			if c.Amount > 0 {
 				if err := s.creditAccount(tx, c.AgentID, model.AccTypePending, c.Amount, "agent_spread", refID,
-					fmt.Sprintf("下级 %s 资源#%d 级差佣金 $%.2f × %.3f", supplier.Username, res.ID, deltaUSD, c.Spread)); err != nil {
+					fmt.Sprintf("下级 %s 资源#%d 级差佣金 $%.4f × %.3f", supplier.Username, res.ID, delta, c.Spread)); err != nil {
 					return err
 				}
 			}
 		}
-		// Credit platform profit
 		if platformProfit > 0 {
 			if err := s.creditAccount(tx, 0, model.AccTypePlatform, platformProfit, "platform_profit", refID,
 				fmt.Sprintf("资源#%d 上游差价毛利", res.ID)); err != nil {
 				return err
 			}
 		}
-
-		// Increase upstream unsettled exposure
 		if err := tx.Model(&model.Upstream{}).Where("id = ?", *res.CurrentUpstreamID).
 			Update("unsettled_amount", gorm.Expr("unsettled_amount + ?", grossCNY)).Error; err != nil {
 			return err
 		}
-
-		// Update resource totals
 		now := time.Now()
-		return tx.Model(&model.Resource{}).Where("id = ?", res.ID).Updates(map[string]any{
+		if err := tx.Model(&model.Resource{}).Where("id = ?", res.ID).Updates(map[string]any{
 			"total_consumed_usd": currUSD,
 			"total_earned_cny":   gorm.Expr("total_earned_cny + ?", supplierCNY),
 			"last_polled_at":     &now,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		out = &record
+		return nil
 	})
-	return &record, err
-}
-
-func (s *LedgerService) RecordUsageAndSplitWithTokens(res *model.Resource, idempotencyKey string, prevUSD, currUSD float64, usage TokenUsage) (*model.UsageRecord, error) {
-	record, err := s.RecordUsageAndSplit(res, idempotencyKey, prevUSD, currUSD)
-	if err != nil || record == nil {
-		return record, err
-	}
-	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.CacheTokens == 0 {
-		return record, nil
-	}
-	err = s.db.Model(&model.UsageRecord{}).Where("id = ?", record.ID).Updates(map[string]any{
-		"input_tokens":  usage.InputTokens,
-		"output_tokens": usage.OutputTokens,
-		"cache_tokens":  usage.CacheTokens,
-	}).Error
-	if err == nil {
-		record.InputTokens = usage.InputTokens
-		record.OutputTokens = usage.OutputTokens
-		record.CacheTokens = usage.CacheTokens
-	}
-	return record, err
+	return out, err
 }
 
 // SettlePendingBalances moves only usage records whose upstream settlement

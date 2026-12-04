@@ -37,6 +37,7 @@ export interface Upstream {
   credit_score: number
   settlement_cycle_days: number
   status: string
+  has_credential: boolean
 }
 
 export interface UpstreamQuote {
@@ -128,6 +129,9 @@ export interface Resource {
   matched_up_price: number
   total_consumed_usd: number
   total_earned_cny: number
+  upstream_reported_usd: number
+  reconcile_base_usd: number
+  reconcile_alert: boolean
   last_polled_at?: string
   created_at: string
 }

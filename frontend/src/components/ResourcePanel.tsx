@@ -484,7 +484,18 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
                       {r.matched_up_price > 0 ? ` · ${formatMoney(r.matched_up_price, currency, 3)}/$1` : ''}
                     </div>
                   </td>
-                  <td className="py-3 pr-3 font-mono text-emerald-400">${r.total_consumed_usd.toFixed(2)}</td>
+                  <td className="py-3 pr-3 font-mono text-emerald-400">
+                    ${r.total_consumed_usd.toFixed(2)}
+                    {r.sync_mode === 'proxy' && r.virtual_key && (
+                      <div
+                        className={`text-[11px] mt-0.5 ${r.reconcile_alert ? 'text-rose-400' : 'text-slate-500'}`}
+                        title="本地网关计量为准；上游上报低于本地超过阈值即判定为少报/吃量"
+                      >
+                        上游上报 ${r.upstream_reported_usd.toFixed(2)}
+                        {r.reconcile_alert && <span className="ml-1 px-1 rounded bg-rose-500/20">少报告警</span>}
+                      </div>
+                    )}
+                  </td>
                   <td className="py-3 pr-3 font-semibold text-amber-300 font-mono">
                     {formatMoney(r.total_earned_cny, currency)}
                   </td>

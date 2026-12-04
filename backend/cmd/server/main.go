@@ -14,6 +14,7 @@ import (
 	"ai-relay-platform/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func main() {
@@ -21,12 +22,31 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("invalid configuration: %v", err)
 	}
+	if cfg.EnableMockServers && cfg.RelayUseMockLLM && cfg.RelayProxyBaseURL == "" {
+		cfg.RelayProxyBaseURL = "http://127.0.0.1:" + cfg.Port + "/mock-llm"
+		log.Printf("[Gateway] RELAY_PROXY_BASE_URL not set: routing /v1 gateway traffic to built-in mock LLM (%s). Set RELAY_USE_MOCK_LLM=false to use real providers.", cfg.RelayProxyBaseURL)
+	}
 
 	db, err := database.Init(cfg)
 	if err != nil {
 		log.Fatalf("failed to initialize database: %v", err)
 	}
 
+	r, pollerSvc := BuildApp(cfg, db)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pollerSvc.StartBackgroundLoops(ctx)
+
+	log.Printf("🚀 AI Relay Platform v2.0 Backend listening on http://127.0.0.1:%s", cfg.Port)
+	if err := r.Run(":" + cfg.Port); err != nil {
+		log.Fatalf("server exited: %v", err)
+	}
+}
+
+// BuildApp wires services, handlers and routes. Background loops are started
+// by the caller so tests can drive polling deterministically.
+func BuildApp(cfg *config.Config, db *gorm.DB) (*gin.Engine, *service.PollerService) {
 	registry := adapter.NewRegistry()
 	authSvc := service.NewAuthService(db, cfg)
 	routerSvc := service.NewRouterService(db, cfg, registry)
@@ -42,16 +62,7 @@ func main() {
 	proxyH := handler.NewProxyHandler(db)
 	proxyH.SetRelayDependencies(cfg, ledgerSvc, pollerSvc.ProxyHealthService())
 
-	r := SetupRouter(cfg, authSvc, authH, resH, upH, finH, proxyH)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	pollerSvc.StartBackgroundLoops(ctx)
-
-	log.Printf("🚀 AI Relay Platform v2.0 Backend listening on http://127.0.0.1:%s", cfg.Port)
-	if err := r.Run(":" + cfg.Port); err != nil {
-		log.Fatalf("server exited: %v", err)
-	}
+	return SetupRouter(cfg, authSvc, authH, resH, upH, finH, proxyH), pollerSvc
 }
 
 func SetupRouter(
@@ -71,7 +82,7 @@ func SetupRouter(
 	})
 
 	if cfg.EnableMockServers {
-		mockupstream.MountRoutes(r)
+		mockupstream.MountRoutes(r, "http://127.0.0.1:"+cfg.Port)
 	}
 
 	// Light Reverse-Proxy Isolation Gateway (virtual keys sk-relay-...)
@@ -115,6 +126,8 @@ func SetupRouter(
 		// Upstreams & Quotes
 		auth.GET("/upstreams", upH.List)
 		auth.POST("/upstreams", handler.RequireRoles(model.RoleAdmin), upH.Create)
+		auth.PATCH("/upstreams/:id", handler.RequireRoles(model.RoleAdmin), upH.Update)
+		auth.POST("/upstreams/:id/test", handler.RequireRoles(model.RoleAdmin), upH.TestConnection)
 		auth.POST("/upstreams/:id/toggle", handler.RequireRoles(model.RoleAdmin), upH.ToggleStatus)
 		auth.POST("/upstreams/refresh-quotes", upH.TriggerRefreshQuotes)
 		auth.POST("/upstreams/poll-usage", upH.TriggerPollUsage)

@@ -152,11 +152,11 @@ func addKiroCredential(payload map[string]any, raw string) {
 
 func decodeG1PushResult(reader io.Reader, resourceID uint) (*PushResult, error) {
 	var res struct {
-		AccountID string   `json:"account_id"`
-		ID        string   `json:"id"`
+		AccountID  string   `json:"account_id"`
+		ID         string   `json:"id"`
 		AccountIDs []string `json:"account_ids"`
-		Message   string   `json:"message"`
-		Msg       string   `json:"msg"`
+		Message    string   `json:"message"`
+		Msg        string   `json:"msg"`
 	}
 	if err := json.NewDecoder(reader).Decode(&res); err != nil {
 		return nil, err
@@ -238,11 +238,11 @@ func (a *G1SupplierAdapter) PullUsage(ctx context.Context, up *model.Upstream, c
 		return nil, fmt.Errorf("g1 usage query http %d", resp.StatusCode)
 	}
 	var res struct {
-		TotalCredits   float64 `json:"total_credits"`
-		TotalConsumed  float64 `json:"total_consumed_usd"`
-		UsedUSD        float64 `json:"used_usd"`
-		Status         string  `json:"status"`
-		Message        string  `json:"message"`
+		TotalCredits  float64 `json:"total_credits"`
+		TotalConsumed float64 `json:"total_consumed_usd"`
+		UsedUSD       float64 `json:"used_usd"`
+		Status        string  `json:"status"`
+		Message       string  `json:"message"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
 		return nil, err

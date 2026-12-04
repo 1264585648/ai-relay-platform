@@ -34,21 +34,21 @@ func NewResourceService(db *gorm.DB, cfg *config.Config, registry *adapter.Regis
 }
 
 type SubmitResourceReq struct {
-	ResourceType     string  `json:"resource_type" binding:"required"`
-	Credential       string  `json:"credential" binding:"required,min=8"`
-	CredentialFileName string `json:"credential_file_name"`
-	DeclaredQuotaUSD float64 `json:"declared_quota_usd"`
-	Tier             string  `json:"tier"`
-	TPM              int     `json:"tpm"`
-	RPM              int     `json:"rpm"`
-	Concurrency      int     `json:"concurrency"`
-	AccountMode      string  `json:"account_mode"`    // normal | fast
-	ProxyType        string  `json:"proxy_type"`      // bind_multi | bind_single | bind_custom
-	ProxyRegion      string  `json:"proxy_region"`    // US | JP | SG
-	ProxyURL         string  `json:"proxy_url"`
-	UpstreamMethod   string  `json:"upstream_method"` // direct | cli | cli2
-	Remark           string  `json:"remark"`
-	AutoDispatch     bool    `json:"auto_dispatch"`
+	ResourceType       string  `json:"resource_type" binding:"required"`
+	Credential         string  `json:"credential" binding:"required,min=8"`
+	CredentialFileName string  `json:"credential_file_name"`
+	DeclaredQuotaUSD   float64 `json:"declared_quota_usd"`
+	Tier               string  `json:"tier"`
+	TPM                int     `json:"tpm"`
+	RPM                int     `json:"rpm"`
+	Concurrency        int     `json:"concurrency"`
+	AccountMode        string  `json:"account_mode"` // normal | fast
+	ProxyType          string  `json:"proxy_type"`   // bind_multi | bind_single | bind_custom
+	ProxyRegion        string  `json:"proxy_region"` // US | JP | SG
+	ProxyURL           string  `json:"proxy_url"`
+	UpstreamMethod     string  `json:"upstream_method"` // direct | cli | cli2
+	Remark             string  `json:"remark"`
+	AutoDispatch       bool    `json:"auto_dispatch"`
 }
 
 type BatchSubmitResult struct {
@@ -152,27 +152,27 @@ func (s *ResourceService) Submit(ctx context.Context, user *model.User, req Subm
 	}
 
 	res := model.Resource{
-		UserID:           user.ID,
-		Username:         user.Username,
-		ResourceType:     req.ResourceType,
-		Category:         category,
-		MaskedCredential: crypto.MaskSecret(rawCred),
-		FingerprintHash:  fp,
+		UserID:             user.ID,
+		Username:           user.Username,
+		ResourceType:       req.ResourceType,
+		Category:           category,
+		MaskedCredential:   crypto.MaskSecret(rawCred),
+		FingerprintHash:    fp,
 		EncryptedPayload:   encPayload,
 		CredentialFileName: strings.TrimSpace(req.CredentialFileName),
-		DeclaredQuotaUSD: quota,
-		Tier:             tier,
-		TPM:              tpm,
-		RPM:              rpm,
-		Concurrency:      conc,
-		AccountMode:      accMode,
-		ProxyType:        proxyType,
-		ProxyRegion:      proxyRegion,
-		ProxyURL:         proxyURL,
-		UpstreamMethod:   upMethod,
-		Remark:           req.Remark,
-		Status:           model.ResStatusIdlePool,
-		StatusMessage:    probeResult.StatusMessage + "，已进入待分配资源池",
+		DeclaredQuotaUSD:   quota,
+		Tier:               tier,
+		TPM:                tpm,
+		RPM:                rpm,
+		Concurrency:        conc,
+		AccountMode:        accMode,
+		ProxyType:          proxyType,
+		ProxyRegion:        proxyRegion,
+		ProxyURL:           proxyURL,
+		UpstreamMethod:     upMethod,
+		Remark:             req.Remark,
+		Status:             model.ResStatusIdlePool,
+		StatusMessage:      probeResult.StatusMessage + "，已进入待分配资源池",
 	}
 	if err := s.db.Create(&res).Error; err != nil {
 		return nil, err
@@ -263,23 +263,23 @@ func (s *ResourceService) dispatchResource(ctx context.Context, res *model.Resou
 	}
 
 	pushResult, err := adp.PushResource(ctx, candidate.Upstream, upCred, adapter.PushRequest{
-		ResourceID:       res.ID,
-		ResourceType:     res.ResourceType,
-		Category:         res.Category,
-		CredentialToPush: credToPush,
+		ResourceID:         res.ID,
+		ResourceType:       res.ResourceType,
+		Category:           res.Category,
+		CredentialToPush:   credToPush,
 		CredentialFileName: res.CredentialFileName,
-		DeclaredQuotaUSD: res.DeclaredQuotaUSD,
-		Tier:             res.Tier,
-		TPM:              res.TPM,
-		RPM:              res.RPM,
-		Concurrency:      res.Concurrency,
-		AccountMode:      res.AccountMode,
-		ProxyType:        res.ProxyType,
-		ProxyRegion:      res.ProxyRegion,
-		ProxyURL:         res.ProxyURL,
-		UpstreamMethod:   res.UpstreamMethod,
-		DiscountPct:      candidate.Quote.DiscountPct,
-		Remark:           res.Remark,
+		DeclaredQuotaUSD:   res.DeclaredQuotaUSD,
+		Tier:               res.Tier,
+		TPM:                res.TPM,
+		RPM:                res.RPM,
+		Concurrency:        res.Concurrency,
+		AccountMode:        res.AccountMode,
+		ProxyType:          res.ProxyType,
+		ProxyRegion:        res.ProxyRegion,
+		ProxyURL:           res.ProxyURL,
+		UpstreamMethod:     res.UpstreamMethod,
+		DiscountPct:        candidate.Quote.DiscountPct,
+		Remark:             res.Remark,
 	})
 	if err != nil {
 		return fmt.Errorf("同步到上游 %s 失败: %w", candidate.Upstream.Name, err)
@@ -287,14 +287,17 @@ func (s *ResourceService) dispatchResource(ctx context.Context, res *model.Resou
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		updates := map[string]any{
-			"status":              model.ResStatusRunning,
-			"status_message":      fmt.Sprintf("已比价分发至 %s (%s)", candidate.Upstream.Name, candidate.Reason),
-			"current_upstream_id": candidate.Upstream.ID,
-			"upstream_name":       candidate.Upstream.Name,
-			"upstream_channel_id": pushResult.ChannelID,
-			"virtual_key":         virtualKey,
-			"sync_mode":           candidate.Upstream.SyncMode,
-			"matched_up_price":    candidate.Quote.BuyPrice,
+			"status":                model.ResStatusRunning,
+			"status_message":        fmt.Sprintf("已比价分发至 %s (%s)", candidate.Upstream.Name, candidate.Reason),
+			"current_upstream_id":   candidate.Upstream.ID,
+			"upstream_name":         candidate.Upstream.Name,
+			"upstream_channel_id":   pushResult.ChannelID,
+			"virtual_key":           virtualKey,
+			"sync_mode":             candidate.Upstream.SyncMode,
+			"matched_up_price":      candidate.Quote.BuyPrice,
+			"reconcile_base_usd":    res.TotalConsumedUSD,
+			"upstream_reported_usd": 0,
+			"reconcile_alert":       false,
 		}
 		if err := tx.Model(res).Updates(updates).Error; err != nil {
 			return err
@@ -351,11 +354,11 @@ func (s *ResourceService) RerouteResource(ctx context.Context, resID uint, reaso
 		}
 		if oldUpstreamID != nil {
 			return tx.Create(&model.ResourceDispatchLog{
-				ResourceID: res.ID,
-				UpstreamID: *oldUpstreamID,
+				ResourceID:   res.ID,
+				UpstreamID:   *oldUpstreamID,
 				UpstreamName: res.UpstreamName,
-				Action: "recall",
-				Reason: reason,
+				Action:       "recall",
+				Reason:       reason,
 			}).Error
 		}
 		return nil

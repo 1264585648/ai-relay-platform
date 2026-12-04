@@ -55,4 +55,3 @@ func credentialObject(obj map[string]any, keys ...string) (map[string]any, bool)
 	}
 	return nil, false
 }
-

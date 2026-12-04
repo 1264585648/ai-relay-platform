@@ -295,11 +295,11 @@ func addLK999Credential(payload map[string]any, resourceType, raw string) {
 		}
 	case model.ResTypeAWSBedrock:
 		for key, aliases := range map[string][]string{
-			"arn":             {"arn", "role_arn", "iam_arn"},
-			"aksk":            {"aksk", "access_key", "access_key_id"},
-			"aws_region":      {"aws_region", "region"},
-			"aws_project_id":  {"aws_project_id", "project_id", "account_id"},
-			"api_secret":      {"api_secret", "secret_access_key", "secret"},
+			"arn":            {"arn", "role_arn", "iam_arn"},
+			"aksk":           {"aksk", "access_key", "access_key_id"},
+			"aws_region":     {"aws_region", "region"},
+			"aws_project_id": {"aws_project_id", "project_id", "account_id"},
+			"api_secret":     {"api_secret", "secret_access_key", "secret"},
 		} {
 			if value := credentialString(obj, aliases...); value != "" {
 				payload[key] = value

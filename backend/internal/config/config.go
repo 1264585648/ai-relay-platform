@@ -9,55 +9,65 @@ import (
 )
 
 type Config struct {
-	Port              string
-	DBDriver          string // sqlite | postgres
-	DBDsn             string
-	JWTSecret         string
-	MasterEncryptKey  string // 32-byte key for AES-256-GCM
-	FingerprintSecret string // HMAC-SHA256 secret for deduplication
-	PollIntervalSec   int
-	QuoteIntervalSec  int
-	SettleFreezeHours int
-	EnableMockServers bool
-	AppEnv            string
-	EnableCredentialProbe bool
-	CredentialProbeTimeoutSec int
-	CredentialProbeBaseURL string
-	EnableProxyHealthCheck bool
-	ProxyHealthIntervalSec int
-	ProxyFailureThreshold int
-	ProxyProbeURL string
-	LoginRateLimitPerMinute int
+	Port                       string
+	DBDriver                   string // sqlite | postgres
+	DBDsn                      string
+	JWTSecret                  string
+	MasterEncryptKey           string // 32-byte key for AES-256-GCM
+	FingerprintSecret          string // HMAC-SHA256 secret for deduplication
+	PollIntervalSec            int
+	QuoteIntervalSec           int
+	SettleFreezeHours          int
+	EnableMockServers          bool
+	AppEnv                     string
+	EnableCredentialProbe      bool
+	CredentialProbeTimeoutSec  int
+	CredentialProbeBaseURL     string
+	EnableProxyHealthCheck     bool
+	ProxyHealthIntervalSec     int
+	ProxyFailureThreshold      int
+	ProxyProbeURL              string
+	LoginRateLimitPerMinute    int
 	RegisterRateLimitPerMinute int
-	UsageTokenUSDPer1K float64
-	RelayProxyBaseURL string
+	UsageTokenUSDPer1K         float64
+	RelayProxyBaseURL          string
+	// RelayUseMockLLM routes gateway traffic to the built-in mock LLM when
+	// mock servers are enabled and no RELAY_PROXY_BASE_URL is configured.
+	RelayUseMockLLM bool
+	// Reconciliation: alert when upstream-reported usage is lower than our
+	// own gateway metering by more than max(USD, Pct% of local usage).
+	ReconcileTolerancePct float64
+	ReconcileToleranceUSD float64
 }
 
 func Load() *Config {
 	loadDotEnv(".env")
 	return &Config{
-		Port:              getEnv("PORT", "8080"),
-		DBDriver:          getEnv("DB_DRIVER", "sqlite"),
-		DBDsn:             getEnv("DB_DSN", "ai_relay.db"),
-		JWTSecret:         getEnv("JWT_SECRET", "dev-jwt-secret-change-in-production-2026"),
-		MasterEncryptKey:  getEnv("MASTER_ENCRYPT_KEY", "0123456789abcdef0123456789abcdef"), // 32 bytes
-		FingerprintSecret: getEnv("FINGERPRINT_SECRET", "dev-hmac-fingerprint-secret-2026"),
-		PollIntervalSec:   getEnvInt("POLL_INTERVAL_SEC", 20),
-		QuoteIntervalSec:  getEnvInt("QUOTE_INTERVAL_SEC", 30),
-		SettleFreezeHours: getEnvInt("SETTLE_FREEZE_HOURS", 24),
-		EnableMockServers: getEnv("ENABLE_MOCK_SERVERS", "true") == "true",
-		AppEnv:            getEnv("APP_ENV", getEnv("ENV", "development")),
-		EnableCredentialProbe: getEnv("ENABLE_CREDENTIAL_PROBE", "false") == "true",
-		CredentialProbeTimeoutSec: getEnvInt("CREDENTIAL_PROBE_TIMEOUT_SEC", 8),
-		CredentialProbeBaseURL: getEnv("CREDENTIAL_PROBE_BASE_URL", ""),
-		EnableProxyHealthCheck: getEnv("ENABLE_PROXY_HEALTH_CHECK", "false") == "true",
-		ProxyHealthIntervalSec: getEnvInt("PROXY_HEALTH_INTERVAL_SEC", 60),
-		ProxyFailureThreshold: getEnvInt("PROXY_FAILURE_THRESHOLD", 3),
-		ProxyProbeURL: getEnv("PROXY_PROBE_URL", "https://api.ipify.org?format=json"),
-		LoginRateLimitPerMinute: getEnvInt("LOGIN_RATE_LIMIT_PER_MINUTE", 30),
+		Port:                       getEnv("PORT", "8080"),
+		DBDriver:                   getEnv("DB_DRIVER", "sqlite"),
+		DBDsn:                      getEnv("DB_DSN", "ai_relay.db"),
+		JWTSecret:                  getEnv("JWT_SECRET", "dev-jwt-secret-change-in-production-2026"),
+		MasterEncryptKey:           getEnv("MASTER_ENCRYPT_KEY", "0123456789abcdef0123456789abcdef"), // 32 bytes
+		FingerprintSecret:          getEnv("FINGERPRINT_SECRET", "dev-hmac-fingerprint-secret-2026"),
+		PollIntervalSec:            getEnvInt("POLL_INTERVAL_SEC", 20),
+		QuoteIntervalSec:           getEnvInt("QUOTE_INTERVAL_SEC", 30),
+		SettleFreezeHours:          getEnvInt("SETTLE_FREEZE_HOURS", 24),
+		EnableMockServers:          getEnv("ENABLE_MOCK_SERVERS", "true") == "true",
+		AppEnv:                     getEnv("APP_ENV", getEnv("ENV", "development")),
+		EnableCredentialProbe:      getEnv("ENABLE_CREDENTIAL_PROBE", "false") == "true",
+		CredentialProbeTimeoutSec:  getEnvInt("CREDENTIAL_PROBE_TIMEOUT_SEC", 8),
+		CredentialProbeBaseURL:     getEnv("CREDENTIAL_PROBE_BASE_URL", ""),
+		EnableProxyHealthCheck:     getEnv("ENABLE_PROXY_HEALTH_CHECK", "false") == "true",
+		ProxyHealthIntervalSec:     getEnvInt("PROXY_HEALTH_INTERVAL_SEC", 60),
+		ProxyFailureThreshold:      getEnvInt("PROXY_FAILURE_THRESHOLD", 3),
+		ProxyProbeURL:              getEnv("PROXY_PROBE_URL", "https://api.ipify.org?format=json"),
+		LoginRateLimitPerMinute:    getEnvInt("LOGIN_RATE_LIMIT_PER_MINUTE", 30),
 		RegisterRateLimitPerMinute: getEnvInt("REGISTER_RATE_LIMIT_PER_MINUTE", 10),
-		UsageTokenUSDPer1K: getEnvFloat("USAGE_TOKEN_USD_PER_1K", 0.002),
-		RelayProxyBaseURL: getEnv("RELAY_PROXY_BASE_URL", ""),
+		UsageTokenUSDPer1K:         getEnvFloat("USAGE_TOKEN_USD_PER_1K", 0.002),
+		RelayProxyBaseURL:          getEnv("RELAY_PROXY_BASE_URL", ""),
+		RelayUseMockLLM:            getEnv("RELAY_USE_MOCK_LLM", "true") == "true",
+		ReconcileTolerancePct:      getEnvFloat("RECONCILE_TOLERANCE_PCT", 3),
+		ReconcileToleranceUSD:      getEnvFloat("RECONCILE_TOLERANCE_USD", 0.5),
 	}
 }
 

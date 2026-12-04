@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"log"
+	"time"
 
 	"ai-relay-platform/internal/config"
 	"ai-relay-platform/internal/crypto"
@@ -24,10 +25,22 @@ func Init(cfg *config.Config) (*gorm.DB, error) {
 	}
 
 	db, err := gorm.Open(dialector, &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Warn),
+		Logger: logger.New(log.Default(), logger.Config{
+			SlowThreshold:             500 * time.Millisecond,
+			LogLevel:                  logger.Warn,
+			IgnoreRecordNotFoundError: true,
+		}),
 	})
 	if err != nil {
 		return nil, err
+	}
+	if cfg.DBDriver != "postgres" {
+		// SQLite has a single writer. Serialising connections makes ledger
+		// transactions (read balance -> write balance) safe under concurrent
+		// gateway traffic and avoids "database is locked" errors.
+		if sqlDB, err := db.DB(); err == nil {
+			sqlDB.SetMaxOpenConns(1)
+		}
 	}
 
 	if err := db.AutoMigrate(

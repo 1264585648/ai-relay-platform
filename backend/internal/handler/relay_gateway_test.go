@@ -52,6 +52,9 @@ func TestRelayGateway_OpenAIAndAnthropicMetering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sqlite err: %v", err)
 	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	_ = db.AutoMigrate(
 		&model.User{}, &model.PlatformPricing{}, &model.AgentPricingRule{},
 		&model.Upstream{}, &model.Resource{}, &model.UsageRecord{},
@@ -138,6 +141,64 @@ func TestRelayGateway_OpenAIAndAnthropicMetering(t *testing.T) {
 	accs, _ := ledgerSvc.GetUserAccounts(user.ID)
 	if accs[model.AccTypePending] <= 0 {
 		t.Fatalf("expected positive pending earnings from relay metering, got %#v", accs)
+	}
+}
+
+func TestRelayGateway_AnthropicStreamMergesUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstreamMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":2000,\"output_tokens\":1}}}\n\n"))
+		_, _ = w.Write([]byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"hi\"}}\n\n"))
+		_, _ = w.Write([]byte("event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1000}}\n\n"))
+	}))
+	defer upstreamMock.Close()
+
+	db, _ := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
+	_ = db.AutoMigrate(&model.User{}, &model.PlatformPricing{}, &model.AgentPricingRule{}, &model.Upstream{},
+		&model.Resource{}, &model.UsageRecord{}, &model.LedgerAccount{}, &model.LedgerEntry{})
+	cfg := &config.Config{MasterEncryptKey: "0123456789abcdef0123456789abcdef", UsageTokenUSDPer1K: 0.002, RelayProxyBaseURL: upstreamMock.URL}
+	ledgerSvc := service.NewLedgerService(db, service.NewAuthService(db, cfg))
+
+	user := model.User{Username: "s", PasswordHash: "x", Role: model.RoleSupplier, AncestorPath: "0/", InviteCode: "S9", Status: "active"}
+	db.Create(&user)
+	up := model.Upstream{Name: "L", AdapterType: model.AdapterLocalProxy, Endpoint: "local://", Status: "active"}
+	db.Create(&up)
+	enc, _ := crypto.EncryptAESGCM(cfg.MasterEncryptKey, "sk-ant-real")
+	db.Create(&model.Resource{UserID: user.ID, ResourceType: model.ResTypeAnthropicKey, Category: "api_key", MaskedCredential: "m",
+		FingerprintHash: "fp-s", EncryptedPayload: enc, Status: model.ResStatusRunning, CurrentUpstreamID: &up.ID,
+		VirtualKey: "sk-relay-stream", MatchedUpPrice: 5})
+
+	h := NewProxyHandler(db)
+	h.SetRelayDependencies(cfg, ledgerSvc, nil)
+	r := gin.New()
+	r.POST("/v1/messages", h.RelayGateway)
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(`{"model":"claude-sonnet-4-5","stream":true}`))
+	req.Header.Set("x-api-key", "sk-relay-stream")
+	req.Header.Set("Idempotency-Key", "req-abc")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte("message_delta")) {
+		t.Fatalf("stream not relayed: code=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Same Idempotency-Key retried by the client must not be billed twice.
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(`{"model":"claude-sonnet-4-5","stream":true}`))
+	req2.Header.Set("x-api-key", "sk-relay-stream")
+	req2.Header.Set("Idempotency-Key", "req-abc")
+	r.ServeHTTP(httptest.NewRecorder(), req2)
+
+	var recs []model.UsageRecord
+	db.Find(&recs)
+	if len(recs) != 1 {
+		t.Fatalf("expected exactly 1 usage record (idempotent retry), got %d", len(recs))
+	}
+	if recs[0].InputTokens != 2000 || recs[0].OutputTokens != 1000 {
+		t.Fatalf("expected merged tokens 2000/1000, got %d/%d", recs[0].InputTokens, recs[0].OutputTokens)
 	}
 }
 

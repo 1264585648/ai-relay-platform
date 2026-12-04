@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"ai-relay-platform/internal/config"
 	"ai-relay-platform/internal/crypto"
@@ -27,6 +29,9 @@ func NewUpstreamHandler(db *gorm.DB, cfg *config.Config, routerSvc *service.Rout
 func (h *UpstreamHandler) List(c *gin.Context) {
 	var upstreams []model.Upstream
 	h.db.Order("id asc").Find(&upstreams)
+	for i := range upstreams {
+		upstreams[i].HasCredential = upstreams[i].EncryptedCredential != ""
+	}
 	var quotes []model.UpstreamQuote
 	h.db.Order("resource_type asc, buy_price desc").Find(&quotes)
 	c.JSON(http.StatusOK, gin.H{
@@ -82,6 +87,88 @@ func (h *UpstreamHandler) Create(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"upstream": up})
+}
+
+// Update lets an admin fill in real endpoint/credential for the seeded
+// standby templates (LK999 / G1 / 004 ...). Empty credential keeps the old one.
+func (h *UpstreamHandler) Update(c *gin.Context) {
+	id, _ := strconv.Atoi(c.Param("id"))
+	var up model.Upstream
+	if err := h.db.First(&up, id).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "上游不存在"})
+		return
+	}
+	var req struct {
+		Name                *string  `json:"name"`
+		Endpoint            *string  `json:"endpoint"`
+		Credential          *string  `json:"credential"`
+		SyncMode            *string  `json:"sync_mode"`
+		CreditLimit         *float64 `json:"credit_limit"`
+		CreditScore         *float64 `json:"credit_score"`
+		SettlementCycleDays *int     `json:"settlement_cycle_days"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	updates := map[string]any{}
+	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
+		updates["name"] = strings.TrimSpace(*req.Name)
+	}
+	if req.Endpoint != nil {
+		ep := strings.TrimRight(strings.TrimSpace(*req.Endpoint), "/")
+		if ep == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Endpoint 不能为空"})
+			return
+		}
+		updates["endpoint"] = ep
+	}
+	if req.Credential != nil && strings.TrimSpace(*req.Credential) != "" {
+		enc, err := crypto.EncryptAESGCM(h.cfg.MasterEncryptKey, strings.TrimSpace(*req.Credential))
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "凭证加密失败"})
+			return
+		}
+		updates["encrypted_credential"] = enc
+	}
+	if req.SyncMode != nil && (*req.SyncMode == "proxy" || *req.SyncMode == "push") {
+		updates["sync_mode"] = *req.SyncMode
+	}
+	if req.CreditLimit != nil && *req.CreditLimit > 0 {
+		updates["credit_limit"] = *req.CreditLimit
+	}
+	if req.CreditScore != nil && *req.CreditScore > 0 && *req.CreditScore <= 100 {
+		updates["credit_score"] = *req.CreditScore
+	}
+	if req.SettlementCycleDays != nil && *req.SettlementCycleDays >= 0 {
+		updates["settlement_cycle_days"] = *req.SettlementCycleDays
+	}
+	if len(updates) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "没有需要更新的字段"})
+		return
+	}
+	if err := h.db.Model(&up).Updates(updates).Error; err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "更新失败: " + err.Error()})
+		return
+	}
+	h.db.First(&up, id)
+	c.JSON(http.StatusOK, gin.H{"upstream": up, "has_credential": up.EncryptedCredential != ""})
+}
+
+// TestConnection performs a live call to the upstream (quote/slot fetch) to
+// verify endpoint reachability and credential validity before enabling it.
+func (h *UpstreamHandler) TestConnection(c *gin.Context) {
+	id, _ := strconv.Atoi(c.Param("id"))
+	n, err := h.routerSvc.TestUpstream(c.Request.Context(), uint(id))
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"ok": false, "error": "连通性测试失败: " + err.Error()})
+		return
+	}
+	msg := fmt.Sprintf("连通正常，同步到 %d 条报价", n)
+	if n == 0 {
+		msg = "连通正常（该上游不提供报价接口，报价需在后台维护）"
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "quotes": n, "message": msg})
 }
 
 func (h *UpstreamHandler) ToggleStatus(c *gin.Context) {

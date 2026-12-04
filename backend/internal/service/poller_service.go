@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"time"
 
 	"ai-relay-platform/internal/adapter"
@@ -15,22 +16,22 @@ import (
 )
 
 type PollerService struct {
-	db        *gorm.DB
-	cfg       *config.Config
-	registry  *adapter.Registry
-	routerSvc *RouterService
-	ledgerSvc *LedgerService
-	resourceSvc *ResourceService
+	db             *gorm.DB
+	cfg            *config.Config
+	registry       *adapter.Registry
+	routerSvc      *RouterService
+	ledgerSvc      *LedgerService
+	resourceSvc    *ResourceService
 	proxyHealthSvc *ProxyHealthService
 }
 
 func NewPollerService(db *gorm.DB, cfg *config.Config, registry *adapter.Registry, routerSvc *RouterService, ledgerSvc *LedgerService) *PollerService {
 	return &PollerService{
-		db:        db,
-		cfg:       cfg,
-		registry:  registry,
-		routerSvc: routerSvc,
-		ledgerSvc: ledgerSvc,
+		db:             db,
+		cfg:            cfg,
+		registry:       registry,
+		routerSvc:      routerSvc,
+		ledgerSvc:      ledgerSvc,
 		proxyHealthSvc: NewProxyHealthService(db, cfg),
 	}
 }
@@ -107,8 +108,13 @@ func (s *PollerService) PollAllRunningResources(ctx context.Context) (int, error
 			log.Printf("[Poller] Resource #%d poll error: %v", res.ID, err)
 			continue
 		}
-		if snap.TotalConsumedUSD > res.TotalConsumedUSD {
-			idemKey := fmt.Sprintf("res_%d_usd_%.4f", res.ID, snap.TotalConsumedUSD)
+		if res.SyncMode == "proxy" && res.VirtualKey != "" {
+			// Proxy mode: our gateway is the authoritative meter. The upstream
+			// figure is only used to detect under-reporting ("吃量").
+			s.reconcileProxyResource(res.ID, snap.TotalConsumedUSD)
+			polled++
+		} else if snap.TotalConsumedUSD > res.TotalConsumedUSD {
+			idemKey := fmt.Sprintf("res_%d_usd_%.6f", res.ID, snap.TotalConsumedUSD)
 			if _, err := s.ledgerSvc.RecordUsageAndSplit(&res, idemKey, res.TotalConsumedUSD, snap.TotalConsumedUSD); err != nil {
 				log.Printf("[Poller] Resource #%d ledger error: %v", res.ID, err)
 				continue
@@ -128,4 +134,50 @@ func (s *PollerService) PollAllRunningResources(ctx context.Context) (int, error
 		}
 	}
 	return polled, nil
+}
+
+// ReconcileResult describes the gap between local gateway metering and the
+// usage figure reported by the upstream for a proxy-mode resource.
+type ReconcileResult struct {
+	LocalUSD    float64
+	ReportedUSD float64
+	GapUSD      float64
+	GapPct      float64
+	Alert       bool
+}
+
+func ComputeReconcile(localUSD, reportedUSD, tolerancePct, toleranceUSD float64) ReconcileResult {
+	r := ReconcileResult{LocalUSD: round6(localUSD), ReportedUSD: round6(reportedUSD)}
+	r.GapUSD = round6(localUSD - reportedUSD)
+	if localUSD > 0 {
+		r.GapPct = math.Round(r.GapUSD/localUSD*10000) / 100
+	}
+	threshold := math.Max(toleranceUSD, localUSD*tolerancePct/100)
+	r.Alert = r.GapUSD > threshold
+	return r
+}
+
+func (s *PollerService) reconcileProxyResource(resourceID uint, reportedUSD float64) {
+	var fresh model.Resource
+	if err := s.db.First(&fresh, resourceID).Error; err != nil {
+		return
+	}
+	r := ComputeReconcile(fresh.TotalConsumedUSD-fresh.ReconcileBaseUSD, reportedUSD, s.cfg.ReconcileTolerancePct, s.cfg.ReconcileToleranceUSD)
+	updates := map[string]any{
+		"upstream_reported_usd": r.ReportedUSD,
+		"reconcile_alert":       r.Alert,
+	}
+	if r.Alert {
+		updates["status_message"] = fmt.Sprintf("对账告警: 本地网关计量 $%.2f / 上游上报 $%.2f, 少报 $%.2f (%.1f%%)", r.LocalUSD, r.ReportedUSD, r.GapUSD, r.GapPct)
+		if !fresh.ReconcileAlert && fresh.CurrentUpstreamID != nil {
+			s.db.Create(&model.ResourceDispatchLog{
+				ResourceID:   fresh.ID,
+				UpstreamID:   *fresh.CurrentUpstreamID,
+				UpstreamName: fresh.UpstreamName,
+				Action:       "reconcile_alert",
+				Reason:       updates["status_message"].(string),
+			})
+		}
+	}
+	s.db.Model(&model.Resource{}).Where("id = ?", resourceID).Updates(updates)
 }

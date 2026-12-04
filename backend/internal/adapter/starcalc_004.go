@@ -80,12 +80,12 @@ func (a *Starcalc004Adapter) PushResource(ctx context.Context, up *model.Upstrea
 		return nil, err
 	}
 	payload := map[string]any{
-		"credential": pushReq.CredentialToPush,
-		"sk":         pushReq.CredentialToPush,
-		"proxy":      pushReq.ProxyURL,
-		"proxy_url":  pushReq.ProxyURL,
+		"credential":  pushReq.CredentialToPush,
+		"sk":          pushReq.CredentialToPush,
+		"proxy":       pushReq.ProxyURL,
+		"proxy_url":   pushReq.ProxyURL,
 		"resource_id": pushReq.ResourceID,
-		"remark":     pushReq.Remark,
+		"remark":      pushReq.Remark,
 	}
 	var result struct {
 		ID        any    `json:"id"`
