@@ -83,7 +83,30 @@ type PlatformPricing struct {
 	DiscountPct  float64   `gorm:"not null;default:0" json:"discount_pct"`                   // e.g. 85.0 for 85%
 	ExchangeRate float64   `gorm:"not null;default:6.72" json:"exchange_rate"`               // e.g. 6.72
 	BaseBuyPrice float64   `gorm:"not null" json:"base_buy_price"`                           // Unified effective CNY per $1 USD
+	Guide        string    `gorm:"type:text" json:"guide"`                                   // 上号须知：格式、代理、并发建议
 	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// PriceChangeLog records platform or agent price adjustments for audit & supplier feed.
+type PriceChangeLog struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	Scope        string    `gorm:"size:24;not null;default:platform" json:"scope"` // platform | agent
+	AgentID      *uint     `gorm:"index" json:"agent_id"`
+	ResourceType string    `gorm:"index;size:32;not null" json:"resource_type"`
+	OldPrice     float64   `gorm:"not null" json:"old_price"`
+	NewPrice     float64   `gorm:"not null" json:"new_price"`
+	Reason       string    `gorm:"size:255" json:"reason"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// Announcement stores admin-published notices shown on the supplier overview sidebar.
+type Announcement struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Title     string    `gorm:"size:128;not null" json:"title"`
+	Content   string    `gorm:"type:text;not null" json:"content"`
+	Level     string    `gorm:"size:16;not null;default:info" json:"level"` // info | warning | urgent
+	Active    bool      `gorm:"not null;default:true" json:"active"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Upstream struct {

@@ -25,7 +25,29 @@ CREATE TABLE platform_pricings (
     discount_pct    NUMERIC(8, 4) NOT NULL DEFAULT 0,
     exchange_rate   NUMERIC(10, 4) NOT NULL DEFAULT 6.72,
     base_buy_price  NUMERIC(18, 6) NOT NULL,
+    guide           TEXT,
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE price_change_logs (
+    id              BIGSERIAL PRIMARY KEY,
+    scope           VARCHAR(24) NOT NULL DEFAULT 'platform', -- platform | agent
+    agent_id        BIGINT REFERENCES users(id),
+    resource_type   VARCHAR(32) NOT NULL,
+    old_price       NUMERIC(18, 6) NOT NULL,
+    new_price       NUMERIC(18, 6) NOT NULL,
+    reason          VARCHAR(255),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_price_change_logs_rt ON price_change_logs(resource_type, created_at DESC);
+
+CREATE TABLE announcements (
+    id              BIGSERIAL PRIMARY KEY,
+    title           VARCHAR(128) NOT NULL,
+    content         TEXT NOT NULL,
+    level           VARCHAR(16) NOT NULL DEFAULT 'info', -- info | warning | urgent
+    active          BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE agent_pricing_rules (

@@ -46,6 +46,8 @@ func Init(cfg *config.Config) (*gorm.DB, error) {
 	if err := db.AutoMigrate(
 		&model.User{},
 		&model.PlatformPricing{},
+		&model.PriceChangeLog{},
+		&model.Announcement{},
 		&model.AgentPricingRule{},
 		&model.Upstream{},
 		&model.UpstreamQuote{},
@@ -155,6 +157,59 @@ func seed(db *gorm.DB, cfg *config.Config) error {
 		}
 
 		log.Println("[Seed] Created v2.0 users, 11-type real-world pricing catalog, and proxy pool")
+	}
+
+	var annCount int64
+	db.Model(&model.Announcement{}).Count(&annCount)
+	if annCount == 0 {
+		anns := []model.Announcement{
+			{
+				Title:   "结算汇率与 T+1 解冻说明",
+				Content: "平台统一按 1 USDT = 6.72 RMB 参考汇率折算展示；跑量收益次日对账无异常后自动转入可提现余额，支持 TRC20 / 支付宝提现。",
+				Level:   "info",
+				Active:  true,
+			},
+			{
+				Title:   "Anthropic / Claude SK 急收通知",
+				Content: "近期 Claude 系列需求旺盛，建议优先提交 Tier3+ 官 Key 或 Claude Console SK，支持一行一条批量上号。",
+				Level:   "warning",
+				Active:  true,
+			},
+		}
+		for _, a := range anns {
+			db.Create(&a)
+		}
+	}
+
+	// Ensure default guides are populated on existing PlatformPricing rows
+	defaultGuides := map[string]string{
+		model.ResTypeAnthropicKey:   "格式：sk-ant-api03-...（一行一个）；支持普通号/速刷号，建议美区代理，TPM ≥ 100k。",
+		model.ResTypeOpenAIKey:      "格式：sk-proj-... 或 sk-...；建议 Tier3 及以上账号，系统自动走轻反代隔离，不暴露原 Key。",
+		model.ResTypeGoogleAIKey:    "格式：AIza...；需开启计费账户，支持多模型并发跑量。",
+		model.ResTypeOpenRouterKey:  "格式：sk-or-v1-...；支持余额型 Key，建议申报准确预估额度。",
+		model.ResTypeVertexADC:      "格式：GCP Service Account ADC JSON（含 project_id 与 region），支持导入 .json 文件。",
+		model.ResTypeAWSBedrock:     "格式：JSON 包含 arn 或 aksk、aws_region、aws_project_id；支持美东/美西区域。",
+		model.ResTypeAzureAI:        "格式：JSON 包含 api_key 与 adc_config.url（cognitiveservices.azure.com 或 services.ai.azure.com）。",
+		model.ResTypeClaudeSK:       "格式：邮箱----sk-ant-sid01-...（每行一条，支持批量）；代理仅支持 HTTP/HTTPS，默认并发 8。",
+		model.ResTypeGoogleAGRT:     "格式：1//0g... Refresh Token 或 邮箱----密码----1//...；推荐绑定独占代理防风控。",
+		model.ResTypeChatGPTCodexRT: "格式：rt_... Refresh Token 或 Codex auth.json；推荐美日纯净代理。",
+		model.ResTypeKiroAccount:    "格式：ksk_...|region 或 BuilderID / SSO JSON；建议美东区域。",
+	}
+	for rt, g := range defaultGuides {
+		db.Model(&model.PlatformPricing{}).Where("resource_type = ? AND (guide IS NULL OR guide = '')", rt).Update("guide", g)
+	}
+
+	var logCount int64
+	db.Model(&model.PriceChangeLog{}).Count(&logCount)
+	if logCount == 0 {
+		seedLogs := []model.PriceChangeLog{
+			{Scope: "platform", ResourceType: model.ResTypeAnthropicKey, OldPrice: 5.200, NewPrice: 5.376, Reason: "Claude 需求上涨，平台同步上调收货基准价"},
+			{Scope: "platform", ResourceType: model.ResTypeClaudeSK, OldPrice: 1.320, NewPrice: 1.400, Reason: "跑付通道放量，上调 Claude SK 单价"},
+			{Scope: "platform", ResourceType: model.ResTypeOpenAIKey, OldPrice: 3.600, NewPrice: 3.696, Reason: "OpenAI Tier3+ 稳定收货微调"},
+		}
+		for _, l := range seedLogs {
+			db.Create(&l)
+		}
 	}
 
 	var upCount int64

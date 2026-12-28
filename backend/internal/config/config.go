@@ -38,6 +38,7 @@ type Config struct {
 	// own gateway metering by more than max(USD, Pct% of local usage).
 	ReconcileTolerancePct float64
 	ReconcileToleranceUSD float64
+	SettleFX              float64 // Reference CNY/USDT settlement exchange rate
 }
 
 func Load() *Config {
@@ -68,6 +69,7 @@ func Load() *Config {
 		RelayUseMockLLM:            getEnv("RELAY_USE_MOCK_LLM", "true") == "true",
 		ReconcileTolerancePct:      getEnvFloat("RECONCILE_TOLERANCE_PCT", 3),
 		ReconcileToleranceUSD:      getEnvFloat("RECONCILE_TOLERANCE_USD", 0.5),
+		SettleFX:                   getEnvFloat("SETTLE_FX", 6.72),
 	}
 }
 

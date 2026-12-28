@@ -138,13 +138,40 @@ func (s *AuthService) SetAgentPricingRule(agent *model.User, resourceType string
 	var rule model.AgentPricingRule
 	err := s.db.Where("agent_id = ? AND resource_type = ?", agent.ID, resourceType).First(&rule).Error
 	if err != nil {
-		return s.db.Create(&model.AgentPricingRule{
+		if err := s.db.Create(&model.AgentPricingRule{
 			AgentID:      agent.ID,
 			ResourceType: resourceType,
 			SubPrice:     subPrice,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		aid := agent.ID
+		s.db.Create(&model.PriceChangeLog{
+			Scope:        "agent",
+			AgentID:      &aid,
+			ResourceType: resourceType,
+			OldPrice:     myBuyPrice,
+			NewPrice:     subPrice,
+			Reason:       "代理商设置下级结算价",
+		})
+		return nil
 	}
-	return s.db.Model(&rule).Update("sub_price", subPrice).Error
+	oldPrice := rule.SubPrice
+	if err := s.db.Model(&rule).Update("sub_price", subPrice).Error; err != nil {
+		return err
+	}
+	if oldPrice != subPrice {
+		aid := agent.ID
+		s.db.Create(&model.PriceChangeLog{
+			Scope:        "agent",
+			AgentID:      &aid,
+			ResourceType: resourceType,
+			OldPrice:     oldPrice,
+			NewPrice:     subPrice,
+			Reason:       "代理商调整下级结算价",
+		})
+	}
+	return nil
 }
 
 func (s *AuthService) GetSubordinates(agentID uint) ([]model.User, error) {

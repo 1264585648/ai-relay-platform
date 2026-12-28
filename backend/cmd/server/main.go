@@ -61,7 +61,7 @@ func BuildApp(cfg *config.Config, db *gorm.DB) (*gin.Engine, *service.PollerServ
 	finH := handler.NewFinanceHandler(db, ledgerSvc)
 	proxyH := handler.NewProxyHandler(db)
 	proxyH.SetRelayDependencies(cfg, ledgerSvc, pollerSvc.ProxyHealthService())
-	supH := handler.NewSupplierHandler(db, authSvc)
+	supH := handler.NewSupplierHandler(db, cfg, authSvc)
 
 	return SetupRouter(cfg, authSvc, authH, resH, upH, finH, proxyH, supH), pollerSvc
 }
@@ -107,6 +107,10 @@ func SetupRouter(
 		auth.GET("/me", authH.Me)
 		auth.GET("/dashboard/stats", finH.DashboardStats)
 		auth.GET("/supplier/overview", supH.Overview)
+		auth.GET("/announcements", supH.ListAnnouncements)
+		auth.POST("/announcements", handler.RequireRoles(model.RoleAdmin), supH.CreateAnnouncement)
+		auth.DELETE("/announcements/:id", handler.RequireRoles(model.RoleAdmin), supH.DeleteAnnouncement)
+		auth.PATCH("/admin/pricing", handler.RequireRoles(model.RoleAdmin), supH.UpdatePlatformPricing)
 
 		// Agent & Team
 		auth.GET("/agent/team", authH.TeamAndPricing)

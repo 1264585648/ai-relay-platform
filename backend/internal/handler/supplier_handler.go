@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"ai-relay-platform/internal/config"
 	"ai-relay-platform/internal/model"
 	"ai-relay-platform/internal/service"
 
@@ -19,11 +20,12 @@ import (
 // upstream prices, platform base prices or virtual keys.
 type SupplierHandler struct {
 	db      *gorm.DB
+	cfg     *config.Config
 	authSvc *service.AuthService
 }
 
-func NewSupplierHandler(db *gorm.DB, authSvc *service.AuthService) *SupplierHandler {
-	return &SupplierHandler{db: db, authSvc: authSvc}
+func NewSupplierHandler(db *gorm.DB, cfg *config.Config, authSvc *service.AuthService) *SupplierHandler {
+	return &SupplierHandler{db: db, cfg: cfg, authSvc: authSvc}
 }
 
 const (
@@ -206,45 +208,127 @@ func (h *SupplierHandler) Overview(c *gin.Context) {
 		}
 	}
 
-	// ---- Market: my price + aggregated public demand heat
+	// ---- Market: my price + aggregated public demand heat + guide + settle_days
 	var activeUps []model.Upstream
-	h.db.Select("id").Where("status = ?", "active").Find(&activeUps)
+	h.db.Select("id", "settlement_cycle_days").Where("status = ?", "active").Find(&activeUps)
 	activeIDs := make([]uint, 0, len(activeUps))
+	upCycle := map[uint]int{}
 	for _, up := range activeUps {
 		activeIDs = append(activeIDs, up.ID)
+		upCycle[up.ID] = up.SettlementCycleDays
 	}
-	type demand struct{ total, remaining int }
+	type demand struct {
+		total, remaining int
+		minSettleDays    int
+	}
 	demands := map[string]*demand{}
 	if len(activeIDs) > 0 {
 		var quotes []model.UpstreamQuote
-		h.db.Select("resource_type", "demand_quota", "filled_quota").Where("upstream_id IN ?", activeIDs).Find(&quotes)
+		h.db.Select("upstream_id", "resource_type", "demand_quota", "filled_quota").Where("upstream_id IN ?", activeIDs).Find(&quotes)
 		for _, q := range quotes {
 			d := demands[q.ResourceType]
 			if d == nil {
-				d = &demand{}
+				d = &demand{minSettleDays: 99}
 				demands[q.ResourceType] = d
 			}
 			d.total += q.DemandQuota
 			if rem := q.DemandQuota - q.FilledQuota; rem > 0 {
 				d.remaining += rem
 			}
+			if cyc := upCycle[q.UpstreamID]; cyc >= 0 && cyc < d.minSettleDays {
+				d.minSettleDays = cyc
+			}
 		}
 	}
 	var pricings []model.PlatformPricing
 	h.db.Order("id asc").Find(&pricings)
+	pricingMap := map[string]model.PlatformPricing{}
+	myPriceMap := map[string]float64{}
 	market := make([]gin.H, 0, len(pricings))
 	for _, p := range pricings {
+		pricingMap[p.ResourceType] = p
+		myPrice := h.authSvc.GetEffectiveBuyPrice(u, p.ResourceType)
+		myPriceMap[p.ResourceType] = myPrice
 		heat := HeatPaused
+		settleDays := 1
 		if d := demands[p.ResourceType]; d != nil {
 			heat = ClassifyHeat(d.total, d.remaining)
+			if d.minSettleDays < 99 {
+				settleDays = d.minSettleDays
+			}
 		}
 		market = append(market, gin.H{
 			"resource_type": p.ResourceType,
 			"display_name":  p.DisplayName,
 			"category":      p.Category,
-			"my_price":      h.authSvc.GetEffectiveBuyPrice(u, p.ResourceType),
+			"my_price":      myPrice,
 			"heat":          heat,
+			"settle_days":   settleDays,
+			"guide":         p.Guide,
 		})
+	}
+
+	// ---- Price changes (adjusted to supplier's effective price; never leaks raw platform price)
+	ancestorSet := map[uint]bool{}
+	for _, aid := range service.ParseAncestorIDs(u.AncestorPath) {
+		ancestorSet[aid] = true
+	}
+	var rawLogs []model.PriceChangeLog
+	h.db.Order("id desc").Limit(30).Find(&rawLogs)
+	priceChanges := make([]gin.H, 0, 10)
+	for _, l := range rawLogs {
+		if l.Scope == "agent" {
+			if l.AgentID == nil || !ancestorSet[*l.AgentID] {
+				continue
+			}
+		}
+		p := pricingMap[l.ResourceType]
+		displayName := p.DisplayName
+		if displayName == "" {
+			displayName = l.ResourceType
+		}
+		oldEff := l.OldPrice
+		newEff := l.NewPrice
+		if l.Scope == "platform" {
+			// Shift by supplier's current spread so supplier only sees their effective price delta
+			delta := l.NewPrice - l.OldPrice
+			curEff := myPriceMap[l.ResourceType]
+			if curEff > 0 {
+				newEff = curEff
+				oldEff = math.Max(0, math.Round((curEff-delta)*1000)/1000)
+			}
+		}
+		priceChanges = append(priceChanges, gin.H{
+			"id":            l.ID,
+			"resource_type": l.ResourceType,
+			"display_name":  displayName,
+			"old_price":     oldEff,
+			"new_price":     newEff,
+			"reason":        l.Reason,
+			"created_at":    l.CreatedAt,
+		})
+		if len(priceChanges) >= 8 {
+			break
+		}
+	}
+
+	// ---- Active announcements
+	var anns []model.Announcement
+	h.db.Where("active = ?", true).Order("id desc").Limit(6).Find(&anns)
+	announcements := make([]gin.H, 0, len(anns))
+	for _, a := range anns {
+		announcements = append(announcements, gin.H{
+			"id":         a.ID,
+			"title":      a.Title,
+			"content":    a.Content,
+			"level":      a.Level,
+			"created_at": a.CreatedAt,
+		})
+	}
+
+	settleFX := 6.72
+	if h.cfg != nil && h.cfg.SettleFX > 0 {
+		settleFX = h.cfg.SettleFX
 	}
 
 	// ---- Recent activity (own ledger only, friendly wording)
@@ -264,6 +348,7 @@ func (h *SupplierHandler) Overview(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
+		"settle_fx":  settleFX,
 		"onboarding": gin.H{"has_resource": resCount > 0, "has_earning": usageCount > 0, "has_withdrawal": wdCount > 0},
 		"kpi": gin.H{
 			"today_earned_cny":     round2(todayEarned),
@@ -276,12 +361,95 @@ func (h *SupplierHandler) Overview(c *gin.Context) {
 			"withdrawing_cny":      accounts[model.AccTypeWithdrawing],
 			"next_unlock_at":       nextUnlock,
 		},
-		"market":    market,
-		"pool":      pool,
-		"attention": attention,
-		"trend":     trend,
-		"recent":    recent,
+		"market":        market,
+		"pool":          pool,
+		"attention":     attention,
+		"trend":         trend,
+		"recent":        recent,
+		"price_changes": priceChanges,
+		"announcements": announcements,
 	})
+}
+
+func (h *SupplierHandler) ListAnnouncements(c *gin.Context) {
+	var list []model.Announcement
+	h.db.Order("id desc").Limit(30).Find(&list)
+	c.JSON(http.StatusOK, gin.H{"announcements": list})
+}
+
+func (h *SupplierHandler) CreateAnnouncement(c *gin.Context) {
+	var req struct {
+		Title   string `json:"title" binding:"required"`
+		Content string `json:"content" binding:"required"`
+		Level   string `json:"level"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请填写公告标题和内容"})
+		return
+	}
+	level := req.Level
+	if level != "warning" && level != "urgent" {
+		level = "info"
+	}
+	ann := model.Announcement{
+		Title:   strings.TrimSpace(req.Title),
+		Content: strings.TrimSpace(req.Content),
+		Level:   level,
+		Active:  true,
+	}
+	if err := h.db.Create(&ann).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"announcement": ann})
+}
+
+func (h *SupplierHandler) DeleteAnnouncement(c *gin.Context) {
+	id := c.Param("id")
+	h.db.Delete(&model.Announcement{}, id)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (h *SupplierHandler) UpdatePlatformPricing(c *gin.Context) {
+	var req struct {
+		ResourceType string  `json:"resource_type" binding:"required"`
+		BaseBuyPrice float64 `json:"base_buy_price" binding:"required"`
+		Guide        *string `json:"guide"`
+		Reason       string  `json:"reason"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.BaseBuyPrice <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		return
+	}
+	var p model.PlatformPricing
+	if err := h.db.Where("resource_type = ?", req.ResourceType).First(&p).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "资源类型不存在"})
+		return
+	}
+	oldPrice := p.BaseBuyPrice
+	updates := map[string]any{"base_buy_price": req.BaseBuyPrice}
+	if req.Guide != nil {
+		updates["guide"] = strings.TrimSpace(*req.Guide)
+	}
+	if err := h.db.Model(&p).Updates(updates).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if oldPrice != req.BaseBuyPrice {
+		reason := strings.TrimSpace(req.Reason)
+		if reason == "" {
+			reason = "平台调整收货基准价"
+		}
+		h.db.Create(&model.PriceChangeLog{
+			Scope:        "platform",
+			ResourceType: req.ResourceType,
+			OldPrice:     oldPrice,
+			NewPrice:     req.BaseBuyPrice,
+			Reason:       reason,
+		})
+	}
+	h.db.First(&p, p.ID)
+	c.JSON(http.StatusOK, gin.H{"pricing": p})
 }
 
 // toRecentItem converts a ledger entry into supplier-friendly wording. Only the

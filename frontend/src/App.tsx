@@ -10,6 +10,8 @@ import {
   Zap,
   AlertCircle,
   CheckCircle2,
+  Sun,
+  Moon,
 } from 'lucide-react'
 import {
   Accounts,
@@ -40,6 +42,12 @@ export default function App() {
   const [quotes, setQuotes] = useState<UpstreamQuote[]>([])
   const [resources, setResources] = useState<Resource[]>([])
   const [tab, setTab] = useState<Tab>('overview')
+  const [isDark, setIsDark] = useState(() => localStorage.getItem('relay_theme') === 'dark')
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark)
+    localStorage.setItem('relay_theme', isDark ? 'dark' : 'light')
+  }, [isDark])
   const [presetType, setPresetType] = useState<{ type: string; nonce: number } | null>(null)
   const [currency, setCurrency] = useState<'CNY' | 'USD'>('CNY')
   const [busy, setBusy] = useState(false)
@@ -153,15 +161,23 @@ export default function App() {
   if (!token || !user) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-indigo-600 flex items-center justify-center">
-              <Zap className="w-5 h-5 text-white" />
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xl space-y-5 transition-colors">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-indigo-600 flex items-center justify-center">
+                <Zap className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-slate-900 dark:text-white">AI Relay Hub v2.0</h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400">全品类官Key / 云IAM / 订阅RT 收单中转与结算平台</p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-bold text-white">AI Relay Hub v2.0</h1>
-              <p className="text-xs text-slate-400">全品类官Key / 云IAM / 订阅RT 收单中转与结算平台</p>
-            </div>
+            <button
+              onClick={() => setIsDark(!isDark)}
+              className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400"
+            >
+              {isDark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+            </button>
           </div>
 
           {toast && (
@@ -177,19 +193,19 @@ export default function App() {
             </div>
           )}
 
-          <div className="flex rounded-lg bg-slate-950 p-1 border border-slate-800">
+          <div className="flex rounded-full bg-slate-100 dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800">
             <button
               onClick={() => setAuthMode('login')}
-              className={`flex-1 py-1.5 text-xs font-medium rounded-md ${
-                authMode === 'login' ? 'bg-slate-800 text-white' : 'text-slate-400'
+              className={`flex-1 py-1.5 text-xs font-medium rounded-full transition-all ${
+                authMode === 'login' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
               }`}
             >
               账号登录
             </button>
             <button
               onClick={() => setAuthMode('register')}
-              className={`flex-1 py-1.5 text-xs font-medium rounded-md ${
-                authMode === 'register' ? 'bg-slate-800 text-white' : 'text-slate-400'
+              className={`flex-1 py-1.5 text-xs font-medium rounded-full transition-all ${
+                authMode === 'register' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 hover:text-slate-700 dark:text-slate-400'
               }`}
             >
               注册 / 邀请入驻
@@ -198,44 +214,44 @@ export default function App() {
 
           <form onSubmit={handleAuth} className="space-y-3">
             <div>
-              <label className="block text-xs text-slate-400 mb-1">用户名</label>
+              <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">用户名</label>
               <input
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-cyan-500/20 outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">密码</label>
+              <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">密码</label>
               <input
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-cyan-500/20 outline-none"
               />
             </div>
             {authMode === 'register' && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">入驻角色</label>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">入驻角色</label>
                   <select
                     value={regRole}
                     onChange={(e) => setRegRole(e.target.value as any)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white"
                   >
-                    <option value="supplier">供货商 (上号跑量)</option>
-                    <option value="agent">代理商 (发展下级赚级差)</option>
+                    <option value="supplier">供货商</option>
+                    <option value="agent">代理商</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">上级邀请码 (可选)</label>
+                  <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">邀请码</label>
                   <input
                     value={inviteCode}
                     onChange={(e) => setInviteCode(e.target.value)}
                     placeholder="如 AGENT888"
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white font-mono"
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white font-mono"
                   />
                 </div>
               </div>
@@ -243,35 +259,35 @@ export default function App() {
             <button
               type="submit"
               disabled={busy}
-              className="w-full py-2.5 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-sm font-semibold text-white"
+              className="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors"
             >
               {authMode === 'login' ? '立即登录' : '注册并进入工作台'}
             </button>
           </form>
 
-          <div className="border-t border-slate-800 pt-4">
-            <div className="text-xs text-slate-400 mb-2">演示体验账号（点击一键填充）：</div>
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
+            <div className="text-xs text-slate-500 dark:text-slate-400 mb-2">演示体验账号：</div>
             <div className="grid grid-cols-3 gap-2 text-xs">
               <button
                 onClick={() => quickLogin('supplier_demo', 'user123')}
-                className="p-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-left"
+                className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-left transition-colors"
               >
-                <div className="font-medium text-cyan-400">供货商</div>
-                <div className="text-[11px] text-slate-500">supplier_demo</div>
+                <div className="font-medium text-emerald-600 dark:text-emerald-400">供货商</div>
+                <div className="text-[11px] text-slate-400">supplier_demo</div>
               </button>
               <button
                 onClick={() => quickLogin('agent_alpha', 'agent123')}
-                className="p-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-left"
+                className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-left transition-colors"
               >
-                <div className="font-medium text-indigo-400">代理商</div>
-                <div className="text-[11px] text-slate-500">agent_alpha</div>
+                <div className="font-medium text-indigo-600 dark:text-indigo-400">代理商</div>
+                <div className="text-[11px] text-slate-400">agent_alpha</div>
               </button>
               <button
                 onClick={() => quickLogin('admin', 'admin123')}
-                className="p-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-left"
+                className="p-2 rounded-xl bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-left transition-colors"
               >
-                <div className="font-medium text-amber-400">平台运营</div>
-                <div className="text-[11px] text-slate-500">admin</div>
+                <div className="font-medium text-amber-600 dark:text-amber-400">管理</div>
+                <div className="text-[11px] text-slate-400">admin</div>
               </button>
             </div>
           </div>
@@ -297,26 +313,25 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      <header className="sticky top-0 z-20 bg-slate-900/90 backdrop-blur border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#F7F8FA] text-slate-900 dark:bg-[#0B0F14] dark:text-slate-100 flex flex-col transition-colors">
+      <header className="sticky top-0 z-20 bg-white/80 dark:bg-[#0B0F14]/80 backdrop-blur border-b border-slate-200 dark:border-slate-800 transition-colors">
+        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-5">
-            <div className="flex items-center gap-2 font-bold text-white">
-              <Zap className="w-5 h-5 text-cyan-400" />
+            <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+              <Zap className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
               <span>AI Relay Hub</span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono">v2.0</span>
             </div>
-            <nav className="hidden md:flex items-center gap-1">
+            <nav className="hidden md:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-950 rounded-full border border-slate-200 dark:border-slate-800">
               {navItems.map((item) => {
                 const Icon = item.icon
                 return (
                   <button
                     key={item.id}
                     onClick={() => setTab(item.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
                       tab === item.id
-                        ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
-                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -328,29 +343,34 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Global Currency Toggle (aligned with token.lk999.ai) */}
-            <div className="flex rounded-lg bg-slate-950 p-0.5 border border-slate-800 text-xs">
+            <button
+              onClick={() => setIsDark(!isDark)}
+              className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <div className="flex rounded-full bg-slate-100 dark:bg-slate-950 p-0.5 border border-slate-200 dark:border-slate-800 text-xs">
               <button
                 onClick={() => setCurrency('CNY')}
-                className={`px-2 py-1 rounded ${currency === 'CNY' ? 'bg-slate-800 text-amber-300 font-medium' : 'text-slate-400'}`}
+                className={`px-3 py-1 rounded-full ${currency === 'CNY' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm font-medium' : 'text-slate-500'}`}
               >
-                ¥ 人民币
+                ¥ CNY
               </button>
               <button
                 onClick={() => setCurrency('USD')}
-                className={`px-2 py-1 rounded ${currency === 'USD' ? 'bg-slate-800 text-emerald-400 font-medium' : 'text-slate-400'}`}
+                className={`px-3 py-1 rounded-full ${currency === 'USD' ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm font-medium' : 'text-slate-500'}`}
               >
-                $ 美金
+                $ USD
               </button>
             </div>
 
             <div className="text-right">
-              <div className="text-xs font-medium text-white">{user.username}</div>
-              <div className="text-[11px] uppercase text-cyan-400">{user.role}</div>
+              <div className="text-xs font-semibold text-slate-900 dark:text-white">{user.username}</div>
+              <div className="text-[11px] uppercase text-emerald-600 dark:text-emerald-400">{user.role}</div>
             </div>
             <button
               onClick={logout}
-              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+              className="p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors"
               title="退出登录"
             >
               <LogOut className="w-4 h-4" />

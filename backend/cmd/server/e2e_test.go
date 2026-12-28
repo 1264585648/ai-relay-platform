@@ -193,14 +193,30 @@ func TestE2E_ProxyModeGatewayMeteringAndReconciliation(t *testing.T) {
 
 	// ---- Supplier overview
 	var ov struct {
-		Onboarding map[string]bool  `json:"onboarding"`
-		KPI        map[string]any   `json:"kpi"`
-		Market     []map[string]any `json:"market"`
-		Trend      []map[string]any `json:"trend"`
-		Recent     []map[string]any `json:"recent"`
+		SettleFX      float64          `json:"settle_fx"`
+		Onboarding    map[string]bool  `json:"onboarding"`
+		KPI           map[string]any   `json:"kpi"`
+		Market        []map[string]any `json:"market"`
+		Trend         []map[string]any `json:"trend"`
+		Recent        []map[string]any `json:"recent"`
+		PriceChanges  []map[string]any `json:"price_changes"`
+		Announcements []map[string]any `json:"announcements"`
 	}
 	if code := call("GET", "/api/supplier/overview", login.Token, nil, &ov); code != 200 {
 		t.Fatalf("overview failed: %d", code)
+	}
+	if ov.SettleFX <= 0 {
+		t.Fatalf("expected positive settle_fx, got %v", ov.SettleFX)
+	}
+	if len(ov.Announcements) == 0 || len(ov.PriceChanges) == 0 {
+		t.Fatalf("expected seeded announcements & price_changes, got anns=%d changes=%d", len(ov.Announcements), len(ov.PriceChanges))
+	}
+	// Supplier cannot publish announcements
+	if code := call("POST", "/api/announcements", login.Token, map[string]string{"title": "x", "content": "y"}, nil); code != http.StatusForbidden {
+		t.Fatalf("supplier should not create announcements, got %d", code)
+	}
+	if code := call("POST", "/api/announcements", adminLogin.Token, map[string]string{"title": "test notice", "content": "body", "level": "urgent"}, nil); code != 200 {
+		t.Fatalf("admin create announcement failed: %d", code)
 	}
 	if !ov.Onboarding["has_resource"] || !ov.Onboarding["has_earning"] || ov.Onboarding["has_withdrawal"] {
 		t.Fatalf("unexpected onboarding flags: %v", ov.Onboarding)
