@@ -71,7 +71,7 @@ export const ProxyPanel: React.FC<Props> = ({ isAdmin, notify }) => {
         <div>
           <h3 className="text-base font-semibold text-white flex items-center gap-2">
             <Globe className="w-4 h-4 text-cyan-400" />
-            代理 IP 池管理（对齐 G1 独占代理 & 004 HTTP 代理规范）
+            {isAdmin ? '代理 IP 池管理（对齐 G1 独占代理 & 004 HTTP 代理规范）' : '我的代理 IP'}
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
             支持批量导入 <code>socks5://user:pass@host:port</code> 或 <code>http://host:port</code>；支持连续失败自动标记异常并迁移已绑定资源到同协议同地区健康代理
@@ -84,8 +84,8 @@ export const ProxyPanel: React.FC<Props> = ({ isAdmin, notify }) => {
             onChange={(e) => setProto(e.target.value)}
             className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
           >
-            <option value="socks5">默认协议: SOCKS5 (G1 / LK999)</option>
-            <option value="http">默认协议: HTTP/HTTPS (004号池专用)</option>
+            <option value="socks5">默认协议: SOCKS5</option>
+            <option value="http">默认协议: HTTP/HTTPS（Claude SK 推荐）</option>
           </select>
           <select
             value={region}

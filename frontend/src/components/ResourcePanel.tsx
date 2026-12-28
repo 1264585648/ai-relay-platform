@@ -171,7 +171,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, isAdmin, p
       if (res.fail_count > 0) {
         notify(`批量上号完成：成功 ${res.success_count} 条，失败 ${res.fail_count} 条（${res.items.find((i: any) => !i.ok)?.error}）`, res.success_count === 0)
       } else {
-        notify(`批量上号成功！共提交 ${res.success_count} 条，已完成查重加密与自动比价同步`)
+        notify(`批量上号成功！共提交 ${res.success_count} 条${isAdmin ? '，已完成查重加密与自动比价同步' : '，已完成校验并开始分配'}`)
       }
       onChanged()
       loadLogs()
@@ -185,7 +185,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, isAdmin, p
   const handleDispatch = async (id: number) => {
     try {
       await apiFetch(`/api/resources/${id}/dispatch`, { method: 'POST' })
-      notify('已重新比价并同步至最优上游')
+      notify(isAdmin ? '已重新比价并同步至最优上游' : '已重新分配')
       onChanged()
       loadLogs()
     } catch (err: any) {
@@ -225,10 +225,12 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, isAdmin, p
           <div>
             <h3 className="text-base font-semibold text-white flex items-center gap-2">
               <PlusCircle className="w-4 h-4 text-cyan-400" />
-              全品类批量供货上号（对齐 LK999 / G1 / 004 行业标准）
+              {isAdmin ? '全品类批量供货上号（对齐 LK999 / G1 / 004 行业标准）' : '批量上号'}
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              支持多行批量或导入 .json/.txt 凭证文件；自动执行 HMAC-SHA256 防重、AES-GCM 加密、轻反代虚拟 Key 隔离与跨台子比价分发
+              {isAdmin
+                ? '支持多行批量或导入 .json/.txt 凭证文件；自动执行 HMAC-SHA256 防重、AES-GCM 加密、轻反代虚拟 Key 隔离与跨台子比价分发'
+                : '一行一条或导入 .json/.txt 文件；凭证加密存储、自动查重，校验通过后自动分配跑量'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -323,7 +325,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, isAdmin, p
 
           <div>
             <label className="block text-xs text-slate-400 mb-1">
-              {catTab === 'sub_account' ? '并发数 / 上游模式' : 'TPM / RPM 限速'}
+              {catTab === 'sub_account' ? '并发数 / 接入模式' : 'TPM / RPM 限速'}
             </label>
             {catTab === 'sub_account' ? (
               <div className="flex gap-2">
@@ -368,7 +370,9 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, isAdmin, p
         {proxyType === 'bind_custom' && (
           <div>
             <label className="block text-xs text-slate-400 mb-1">
-              自定义代理地址（注：004 号池仅支持 http/https，G1 支持 socks5/http）
+              {isAdmin
+                ? '自定义代理地址（注：004 号池仅支持 http/https，G1 支持 socks5/http）'
+                : '自定义代理地址（Claude SK 建议使用 http/https 代理）'}
             </label>
             <input
               type="text"
@@ -417,7 +421,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, isAdmin, p
                 onChange={(e) => setAutoDispatch(e.target.checked)}
                 className="rounded border-slate-600 bg-slate-950"
               />
-              自动比价推上游
+              {isAdmin ? '自动比价推上游' : '校验后自动分配'}
             </label>
             <button
               type="submit"
