@@ -59,16 +59,20 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	h.db.Order("id asc").Find(&pricings)
 	myPrices := make([]gin.H, 0, len(pricings))
 	for _, p := range pricings {
-		myPrices = append(myPrices, gin.H{
-			"resource_type":  p.ResourceType,
-			"display_name":   p.DisplayName,
-			"category":       p.Category,
-			"pricing_mode":   p.PricingMode,
-			"discount_pct":   p.DiscountPct,
-			"exchange_rate":  p.ExchangeRate,
-			"platform_price": p.BaseBuyPrice,
-			"my_buy_price":   h.authSvc.GetEffectiveBuyPrice(u, p.ResourceType),
-		})
+		row := gin.H{
+			"resource_type": p.ResourceType,
+			"display_name":  p.DisplayName,
+			"category":      p.Category,
+			"pricing_mode":  p.PricingMode,
+			"my_buy_price":  h.authSvc.GetEffectiveBuyPrice(u, p.ResourceType),
+		}
+		// Platform base price / discount reveal the spread taken by uplines.
+		if u.Role == model.RoleAdmin {
+			row["discount_pct"] = p.DiscountPct
+			row["exchange_rate"] = p.ExchangeRate
+			row["platform_price"] = p.BaseBuyPrice
+		}
+		myPrices = append(myPrices, row)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

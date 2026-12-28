@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"ai-relay-platform/internal/model"
 	"ai-relay-platform/internal/service"
@@ -31,6 +32,9 @@ func (h *ResourceHandler) Submit(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if u.Role != model.RoleAdmin {
+		SanitizeResourceForSupplier(res)
 	}
 	c.JSON(http.StatusOK, gin.H{"resource": res})
 }
@@ -75,6 +79,14 @@ func (h *ResourceHandler) SubmitBatch(c *gin.Context) {
 		AutoDispatch:       req.AutoDispatch,
 	}
 	result := h.resourceSvc.SubmitBatch(c.Request.Context(), u, base, req.CredentialsText)
+	if u.Role != model.RoleAdmin {
+		for i := range result.Items {
+			result.Items[i].Upstream = ""
+			if result.Items[i].Error != "" && strings.Contains(result.Items[i].Error, "上游") {
+				result.Items[i].Error = "暂无可用的收货缺口，已放入待分配池"
+			}
+		}
+	}
 	c.JSON(http.StatusOK, result)
 }
 
@@ -86,6 +98,11 @@ func (h *ResourceHandler) List(c *gin.Context) {
 		q = q.Where("user_id = ?", u.ID)
 	}
 	q.Find(&list)
+	if u.Role != model.RoleAdmin {
+		for i := range list {
+			SanitizeResourceForSupplier(&list[i])
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"resources": list})
 }
 
@@ -102,8 +119,15 @@ func (h *ResourceHandler) Dispatch(c *gin.Context) {
 		return
 	}
 	if err := h.resourceSvc.DispatchResource(c.Request.Context(), &res); err != nil {
+		if u.Role != model.RoleAdmin {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "暂无可用的收货缺口，请稍后重试"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if u.Role != model.RoleAdmin {
+		SanitizeResourceForSupplier(&res)
 	}
 	c.JSON(http.StatusOK, gin.H{"resource": res})
 }

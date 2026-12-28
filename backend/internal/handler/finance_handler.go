@@ -44,6 +44,16 @@ func (h *FinanceHandler) Overview(c *gin.Context) {
 		uq = uq.Where("user_id = ?", u.ID)
 	}
 	uq.Find(&usageRecords)
+	if u.Role != model.RoleAdmin {
+		// Upstream price, gross and platform/agent cuts reveal margins.
+		for i := range usageRecords {
+			usageRecords[i].UpstreamID = 0
+			usageRecords[i].UpstreamPrice = 0
+			usageRecords[i].GrossCNY = 0
+			usageRecords[i].AgentCommission = 0
+			usageRecords[i].PlatformProfit = 0
+		}
+	}
 
 	var platformProfit float64
 	if u.Role == model.RoleAdmin {

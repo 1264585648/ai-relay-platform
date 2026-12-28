@@ -5,9 +5,21 @@ import { apiFetch, formatMoney, RES_TYPE_LABELS, Resource, ResourceDispatchLog }
 interface Props {
   resources: Resource[]
   currency: 'CNY' | 'USD'
+  isAdmin: boolean
+  presetType?: { type: string; nonce: number } | null
   onChanged: () => void
   onPollUsage: () => void
   notify: (msg: string, isErr?: boolean) => void
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  running: '运行中',
+  idle_pool: '待分配',
+  cooldown: '冷却中',
+  exhausted: '已耗尽',
+  retired: '已下架',
+  banned: '封禁/失效',
+  invalid: '凭证无效',
 }
 
 const STATUS_BADGE: Record<string, string> = {
@@ -25,7 +37,7 @@ const CATEGORY_TYPES: Record<string, string[]> = {
   sub_account: ['claude_console_sk', 'google_ag_rt', 'chatgpt_codex_rt', 'kiro_account'],
 }
 
-export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged, onPollUsage, notify }) => {
+export const ResourcePanel: React.FC<Props> = ({ resources, currency, isAdmin, presetType, onChanged, onPollUsage, notify }) => {
   const [catTab, setCatTab] = useState<'api_key' | 'cloud_iam' | 'sub_account'>('api_key')
   const [resourceType, setResourceType] = useState('anthropic_key')
   const [credentialsText, setCredentialsText] = useState('')
@@ -47,6 +59,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
   const [dispatchLogs, setDispatchLogs] = useState<ResourceDispatchLog[]>([])
 
   const loadLogs = async () => {
+    if (!isAdmin) return // dispatch logs contain upstream identities and prices
     try {
       const res = await apiFetch('/api/resources/dispatch-logs')
       setDispatchLogs(res.logs || [])
@@ -58,6 +71,21 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
   useEffect(() => {
     loadLogs()
   }, [resources.length])
+
+  // Preselect the resource type chosen from the overview market (去上号).
+  useEffect(() => {
+    if (!presetType) return
+    const cat = (Object.keys(CATEGORY_TYPES) as ('api_key' | 'cloud_iam' | 'sub_account')[]).find((c) =>
+      CATEGORY_TYPES[c].includes(presetType.type),
+    )
+    if (cat) {
+      setCatTab(cat)
+      setResourceType(presetType.type)
+      setCredentialsText('')
+      setCredentialFileName('')
+      document.getElementById('resource-submit-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [presetType?.nonce])
 
   const switchCategory = (c: 'api_key' | 'cloud_iam' | 'sub_account') => {
     setCatTab(c)
@@ -192,7 +220,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
   return (
     <div className="space-y-6">
       {/* Multi-category Batch Submit Form */}
-      <form onSubmit={handleBatchSubmit} className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+      <form id="resource-submit-form" onSubmit={handleBatchSubmit} className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-semibold text-white flex items-center gap-2">
@@ -427,13 +455,15 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
               ))}
             </div>
           </div>
-          <button
-            onClick={onPollUsage}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-medium"
-          >
-            <Activity className="w-3.5 h-3.5" />
-            手动拉取上游账单
-          </button>
+          {isAdmin && (
+            <button
+              onClick={onPollUsage}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-medium"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              手动拉取上游账单
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -441,8 +471,8 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
             <thead className="text-xs text-slate-400 border-b border-slate-800">
               <tr>
                 <th className="py-2.5 pr-3">ID / 归属</th>
-                <th className="py-2.5 pr-3">类型 / 凭证(脱敏) / 虚拟Key</th>
-                <th className="py-2.5 pr-3">当前上游 / 模式</th>
+                <th className="py-2.5 pr-3">{isAdmin ? '类型 / 凭证(脱敏) / 虚拟Key' : '类型 / 凭证(脱敏)'}</th>
+                {isAdmin && <th className="py-2.5 pr-3">当前上游 / 模式</th>}
                 <th className="py-2.5 pr-3">消耗(USD)</th>
                 <th className="py-2.5 pr-3">累计收益({currency})</th>
                 <th className="py-2.5 pr-3">状态</th>
@@ -477,13 +507,15 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
                       {r.proxy_url ? ` · ${r.proxy_url}` : ''}
                     </div>
                   </td>
-                  <td className="py-3 pr-3">
-                    <div className="text-slate-200">{r.upstream_name || '待分配'}</div>
-                    <div className="text-xs text-slate-500">
-                      {r.sync_mode ? (r.sync_mode === 'proxy' ? '轻反代虚拟Key' : '直推上游') : '-'}
-                      {r.matched_up_price > 0 ? ` · ${formatMoney(r.matched_up_price, currency, 3)}/$1` : ''}
-                    </div>
-                  </td>
+                  {isAdmin && (
+                    <td className="py-3 pr-3">
+                      <div className="text-slate-200">{r.upstream_name || '待分配'}</div>
+                      <div className="text-xs text-slate-500">
+                        {r.sync_mode ? (r.sync_mode === 'proxy' ? '轻反代虚拟Key' : '直推上游') : '-'}
+                        {r.matched_up_price > 0 ? ` · ${formatMoney(r.matched_up_price, currency, 3)}/$1` : ''}
+                      </div>
+                    </td>
+                  )}
                   <td className="py-3 pr-3 font-mono text-emerald-400">
                     ${r.total_consumed_usd.toFixed(2)}
                     {r.sync_mode === 'proxy' && r.virtual_key && (
@@ -505,7 +537,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
                         STATUS_BADGE[r.status] || 'bg-slate-800 text-slate-300 border-slate-700'
                       }`}
                     >
-                      {r.status}
+                      {STATUS_LABEL[r.status] || r.status}
                     </span>
                     <div className="text-[11px] text-slate-500 mt-0.5 max-w-[200px] truncate" title={r.status_message}>
                       {r.status_message}
@@ -533,7 +565,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
               ))}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-500">
+                  <td colSpan={isAdmin ? 7 : 6} className="py-8 text-center text-slate-500">
                     暂无该状态资源，可在上方「一键生成测试凭证」→「批量提交上号」
                   </td>
                 </tr>
@@ -543,7 +575,8 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
         </div>
       </div>
 
-      {/* Dispatch Audit Logs */}
+      {/* Dispatch Audit Logs (admin only) */}
+      {isAdmin && (
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-base font-semibold text-white flex items-center gap-2">
@@ -590,6 +623,7 @@ export const ResourcePanel: React.FC<Props> = ({ resources, currency, onChanged,
           </table>
         </div>
       </div>
+      )}
     </div>
   )
 }

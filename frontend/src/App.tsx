@@ -21,6 +21,7 @@ import {
   User,
 } from './api/client'
 import { OverviewPanel } from './components/OverviewPanel'
+import { SupplierOverview } from './components/SupplierOverview'
 import { ResourcePanel } from './components/ResourcePanel'
 import { ProxyPanel } from './components/ProxyPanel'
 import { AgentPanel } from './components/AgentPanel'
@@ -39,6 +40,7 @@ export default function App() {
   const [quotes, setQuotes] = useState<UpstreamQuote[]>([])
   const [resources, setResources] = useState<Resource[]>([])
   const [tab, setTab] = useState<Tab>('overview')
+  const [presetType, setPresetType] = useState<{ type: string; nonce: number } | null>(null)
   const [currency, setCurrency] = useState<'CNY' | 'USD'>('CNY')
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ msg: string; isErr?: boolean } | null>(null)
@@ -56,19 +58,25 @@ export default function App() {
 
   const loadAll = async () => {
     try {
-      const [meRes, statRes, upRes, resList] = await Promise.all([
+      const [meRes, statRes, resList] = await Promise.all([
         apiFetch('/api/me'),
         apiFetch('/api/dashboard/stats'),
-        apiFetch('/api/upstreams'),
         apiFetch('/api/resources'),
       ])
       setUser(meRes.user)
       setAccounts(meRes.accounts)
       setPricing(meRes.pricing || [])
       setStats(statRes)
-      setUpstreams(upRes.upstreams || [])
-      setQuotes(upRes.quotes || [])
       setResources(resList.resources || [])
+      // Upstream identities and prices are admin-only.
+      if (meRes.user?.role === 'admin') {
+        const upRes = await apiFetch('/api/upstreams')
+        setUpstreams(upRes.upstreams || [])
+        setQuotes(upRes.quotes || [])
+      } else {
+        setUpstreams([])
+        setQuotes([])
+      }
     } catch (err: any) {
       if (err.message.includes('登录') || err.message.includes('Token')) {
         logout()
@@ -272,14 +280,21 @@ export default function App() {
     )
   }
 
-  const navItems: { id: Tab; label: string; icon: any }[] = [
-    { id: 'overview', label: '总览与比价', icon: LayoutDashboard },
+  const allNavItems: { id: Tab; label: string; icon: any }[] = [
+    { id: 'overview', label: user.role === 'admin' ? '总览与比价' : '总览', icon: LayoutDashboard },
     { id: 'resources', label: '批量上号', icon: KeyRound },
     { id: 'proxies', label: '代理 IP 池', icon: Globe },
     { id: 'agent', label: '代理与团队', icon: Users },
     { id: 'upstreams', label: '上游台子', icon: Server },
     { id: 'finance', label: '账本与结算', icon: Wallet },
   ]
+  const navItems = allNavItems.filter((item) => item.id !== 'upstreams' || user.role === 'admin')
+
+  const isAdmin = user.role === 'admin'
+  const goSubmit = (resourceType?: string) => {
+    setPresetType(resourceType ? { type: resourceType, nonce: Date.now() } : null)
+    setTab('resources')
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
@@ -360,7 +375,10 @@ export default function App() {
       )}
 
       <main className="max-w-7xl w-full mx-auto px-4 py-6 flex-1">
-        {tab === 'overview' && (
+        {tab === 'overview' && !isAdmin && (
+          <SupplierOverview currency={currency} onGoSubmit={goSubmit} onGoFinance={() => setTab('finance')} notify={notify} />
+        )}
+        {tab === 'overview' && isAdmin && (
           <OverviewPanel
             user={user}
             stats={stats}
@@ -377,6 +395,8 @@ export default function App() {
           <ResourcePanel
             resources={resources}
             currency={currency}
+            isAdmin={isAdmin}
+            presetType={presetType}
             onChanged={loadAll}
             onPollUsage={pollUsage}
             notify={notify}
@@ -384,7 +404,7 @@ export default function App() {
         )}
         {tab === 'proxies' && <ProxyPanel isAdmin={user.role === 'admin'} notify={notify} />}
         {tab === 'agent' && <AgentPanel user={user} notify={notify} />}
-        {tab === 'upstreams' && (
+        {tab === 'upstreams' && isAdmin && (
           <UpstreamPanel
             upstreams={upstreams}
             isAdmin={user.role === 'admin'}

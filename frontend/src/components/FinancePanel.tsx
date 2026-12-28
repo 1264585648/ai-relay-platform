@@ -193,7 +193,7 @@ export const FinancePanel: React.FC<Props> = ({ user, notify, onChanged }) => {
                 <th className="py-2 pr-3">ID / 资源</th>
                 <th className="py-2 pr-3">增量消耗(USD)</th>
                 <th className="py-2 pr-3">Token (入/出/缓存)</th>
-                <th className="py-2 pr-3">供货/代理/毛利 (CNY)</th>
+                <th className="py-2 pr-3">{user.role === 'admin' ? '供货/代理/毛利 (CNY)' : '我的到手 (CNY)'}</th>
                 <th className="py-2 pr-3">结算状态</th>
                 <th className="py-2 text-right">风控操作</th>
               </tr>
@@ -211,8 +211,14 @@ export const FinancePanel: React.FC<Props> = ({ user, notify, onChanged }) => {
                       : '上游轮询'}
                   </td>
                   <td className="py-2 pr-3 font-mono text-slate-200">
-                    ¥{u.supplier_cny.toFixed(3)} / ¥{u.agent_commission.toFixed(3)} /{' '}
-                    <span className="text-indigo-400">¥{u.platform_profit.toFixed(3)}</span>
+                    {user.role === 'admin' ? (
+                      <>
+                        ¥{u.supplier_cny.toFixed(3)} / ¥{u.agent_commission.toFixed(3)} /{' '}
+                        <span className="text-indigo-400">¥{u.platform_profit.toFixed(3)}</span>
+                      </>
+                    ) : (
+                      <span className="text-emerald-400">¥{u.supplier_cny.toFixed(3)}</span>
+                    )}
                   </td>
                   <td className="py-2 pr-3">
                     <span

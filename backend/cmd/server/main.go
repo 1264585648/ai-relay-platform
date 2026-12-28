@@ -61,8 +61,9 @@ func BuildApp(cfg *config.Config, db *gorm.DB) (*gin.Engine, *service.PollerServ
 	finH := handler.NewFinanceHandler(db, ledgerSvc)
 	proxyH := handler.NewProxyHandler(db)
 	proxyH.SetRelayDependencies(cfg, ledgerSvc, pollerSvc.ProxyHealthService())
+	supH := handler.NewSupplierHandler(db, authSvc)
 
-	return SetupRouter(cfg, authSvc, authH, resH, upH, finH, proxyH), pollerSvc
+	return SetupRouter(cfg, authSvc, authH, resH, upH, finH, proxyH, supH), pollerSvc
 }
 
 func SetupRouter(
@@ -73,6 +74,7 @@ func SetupRouter(
 	upH *handler.UpstreamHandler,
 	finH *handler.FinanceHandler,
 	proxyH *handler.ProxyHandler,
+	supH *handler.SupplierHandler,
 ) *gin.Engine {
 	r := gin.Default()
 	r.Use(handler.CORSMiddleware())
@@ -104,6 +106,7 @@ func SetupRouter(
 	{
 		auth.GET("/me", authH.Me)
 		auth.GET("/dashboard/stats", finH.DashboardStats)
+		auth.GET("/supplier/overview", supH.Overview)
 
 		// Agent & Team
 		auth.GET("/agent/team", authH.TeamAndPricing)
@@ -115,7 +118,7 @@ func SetupRouter(
 		auth.POST("/resources/batch", resH.SubmitBatch)
 		auth.POST("/resources/:id/dispatch", resH.Dispatch)
 		auth.POST("/resources/:id/recall", resH.Recall)
-		auth.GET("/resources/dispatch-logs", resH.DispatchLogs)
+		auth.GET("/resources/dispatch-logs", handler.RequireRoles(model.RoleAdmin), resH.DispatchLogs)
 
 		// Proxy Pool (Batch Import, Health Check & Auto-Migration)
 		auth.GET("/proxies", proxyH.List)
@@ -124,13 +127,13 @@ func SetupRouter(
 		auth.DELETE("/proxies/:id", proxyH.Delete)
 
 		// Upstreams & Quotes
-		auth.GET("/upstreams", upH.List)
+		auth.GET("/upstreams", handler.RequireRoles(model.RoleAdmin), upH.List)
 		auth.POST("/upstreams", handler.RequireRoles(model.RoleAdmin), upH.Create)
 		auth.PATCH("/upstreams/:id", handler.RequireRoles(model.RoleAdmin), upH.Update)
 		auth.POST("/upstreams/:id/test", handler.RequireRoles(model.RoleAdmin), upH.TestConnection)
 		auth.POST("/upstreams/:id/toggle", handler.RequireRoles(model.RoleAdmin), upH.ToggleStatus)
-		auth.POST("/upstreams/refresh-quotes", upH.TriggerRefreshQuotes)
-		auth.POST("/upstreams/poll-usage", upH.TriggerPollUsage)
+		auth.POST("/upstreams/refresh-quotes", handler.RequireRoles(model.RoleAdmin), upH.TriggerRefreshQuotes)
+		auth.POST("/upstreams/poll-usage", handler.RequireRoles(model.RoleAdmin), upH.TriggerPollUsage)
 
 		// Finance, Ledger, Clawback & Withdrawals
 		auth.GET("/finance/overview", finH.Overview)

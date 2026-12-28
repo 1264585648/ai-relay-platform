@@ -40,8 +40,13 @@ func (h *ProxyHandler) SetRelayDependencies(cfg *config.Config, ledgerSvc *servi
 }
 
 func (h *ProxyHandler) List(c *gin.Context) {
+	u := CurrentUser(c)
 	var list []model.ProxyNode
-	h.db.Order("id desc").Find(&list)
+	q := h.db.Order("id desc")
+	if u != nil && u.Role != model.RoleAdmin {
+		q = q.Where("user_id = ?", u.ID) // shared pool addresses/credentials are admin-only
+	}
+	q.Find(&list)
 	c.JSON(http.StatusOK, gin.H{"proxies": list})
 }
 
@@ -113,8 +118,13 @@ func (h *ProxyHandler) BatchImport(c *gin.Context) {
 }
 
 func (h *ProxyHandler) Delete(c *gin.Context) {
+	u := CurrentUser(c)
 	id, _ := strconv.Atoi(c.Param("id"))
-	h.db.Delete(&model.ProxyNode{}, id)
+	q := h.db.Where("id = ? AND bound_resource_id IS NULL", id)
+	if u != nil && u.Role != model.RoleAdmin {
+		q = q.Where("user_id = ?", u.ID)
+	}
+	q.Delete(&model.ProxyNode{})
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

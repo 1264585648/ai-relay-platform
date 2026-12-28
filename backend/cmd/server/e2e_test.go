@@ -96,7 +96,17 @@ func TestE2E_ProxyModeGatewayMeteringAndReconciliation(t *testing.T) {
 	if code := call("POST", "/api/auth/login", "", map[string]string{"username": "supplier_demo", "password": "user123"}, &login); code != 200 || login.Token == "" {
 		t.Fatalf("login failed: %d", code)
 	}
-	if code := call("POST", "/api/upstreams/refresh-quotes", login.Token, nil, nil); code != 200 {
+	var adminLogin struct {
+		Token string `json:"token"`
+	}
+	call("POST", "/api/auth/login", "", map[string]string{"username": "admin", "password": "admin123"}, &adminLogin)
+	if code := call("POST", "/api/upstreams/refresh-quotes", login.Token, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("supplier must not trigger RFQ, got %d", code)
+	}
+	if code := call("GET", "/api/upstreams", login.Token, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("supplier must not list upstreams, got %d", code)
+	}
+	if code := call("POST", "/api/upstreams/refresh-quotes", adminLogin.Token, nil, nil); code != 200 {
 		t.Fatalf("refresh quotes failed: %d", code)
 	}
 
@@ -109,6 +119,9 @@ func TestE2E_ProxyModeGatewayMeteringAndReconciliation(t *testing.T) {
 	}, &submit)
 	if code != 200 {
 		t.Fatalf("submit failed: %d %s", code, submit.Error)
+	}
+	if submit.Resource.VirtualKey != "" || submit.Resource.UpstreamName != "" || submit.Resource.MatchedUpPrice != 0 {
+		t.Fatalf("submit response leaked upstream/gateway fields to supplier: %+v", submit.Resource)
 	}
 
 	var res model.Resource
@@ -150,8 +163,72 @@ func TestE2E_ProxyModeGatewayMeteringAndReconciliation(t *testing.T) {
 	}
 
 	var stats map[string]any
-	call("GET", "/api/dashboard/stats", login.Token, nil, &stats)
+	call("GET", "/api/dashboard/stats", adminLogin.Token, nil, &stats)
 	if stats["reconcile_alerts"].(float64) < 1 {
 		t.Fatalf("dashboard should report reconcile alerts: %v", stats)
+	}
+
+	// ---- Supplier isolation: resource list must not expose upstream/gateway data
+	var list struct {
+		Resources []map[string]any `json:"resources"`
+	}
+	call("GET", "/api/resources", login.Token, nil, &list)
+	if len(list.Resources) != 1 {
+		t.Fatalf("expected 1 supplier resource, got %d", len(list.Resources))
+	}
+	for _, k := range []string{"virtual_key", "upstream_name", "upstream_channel_id"} {
+		if v, _ := list.Resources[0][k].(string); v != "" {
+			t.Fatalf("supplier resource list leaked %s=%q", k, v)
+		}
+	}
+	if list.Resources[0]["matched_up_price"].(float64) != 0 || list.Resources[0]["reconcile_alert"].(bool) {
+		t.Fatalf("supplier resource list leaked pricing/reconcile data: %v", list.Resources[0])
+	}
+	if msg, _ := list.Resources[0]["status_message"].(string); strings.Contains(msg, "上游") || strings.Contains(msg, "仿真") {
+		t.Fatalf("status message leaked upstream info: %q", msg)
+	}
+	if code := call("GET", "/api/resources/dispatch-logs", login.Token, nil, nil); code != http.StatusForbidden {
+		t.Fatalf("supplier must not read dispatch logs, got %d", code)
+	}
+
+	// ---- Supplier overview
+	var ov struct {
+		Onboarding map[string]bool  `json:"onboarding"`
+		KPI        map[string]any   `json:"kpi"`
+		Market     []map[string]any `json:"market"`
+		Trend      []map[string]any `json:"trend"`
+		Recent     []map[string]any `json:"recent"`
+	}
+	if code := call("GET", "/api/supplier/overview", login.Token, nil, &ov); code != 200 {
+		t.Fatalf("overview failed: %d", code)
+	}
+	if !ov.Onboarding["has_resource"] || !ov.Onboarding["has_earning"] || ov.Onboarding["has_withdrawal"] {
+		t.Fatalf("unexpected onboarding flags: %v", ov.Onboarding)
+	}
+	if ov.KPI["today_earned_cny"].(float64) <= 0 || ov.KPI["running"].(float64) != 1 || ov.KPI["next_unlock_at"] == nil {
+		t.Fatalf("unexpected kpi: %v", ov.KPI)
+	}
+	if len(ov.Trend) != 7 || ov.Trend[6]["earned_cny"].(float64) <= 0 {
+		t.Fatalf("expected 7-day trend with today's earnings, got %v", ov.Trend)
+	}
+	if len(ov.Recent) == 0 || ov.Recent[0]["kind"] != "earn" {
+		t.Fatalf("expected recent earn activity, got %v", ov.Recent)
+	}
+	foundOpenAI := false
+	for _, m := range ov.Market {
+		for _, forbidden := range []string{"platform_price", "upstream_name", "buy_price", "demand_quota"} {
+			if _, ok := m[forbidden]; ok {
+				t.Fatalf("market row leaked %s: %v", forbidden, m)
+			}
+		}
+		if m["resource_type"] == "openai_key" {
+			foundOpenAI = true
+			if m["heat"] == "paused" || m["my_price"].(float64) <= 0 {
+				t.Fatalf("openai market row should be open with a price: %v", m)
+			}
+		}
+	}
+	if !foundOpenAI {
+		t.Fatal("market missing openai_key")
 	}
 }
