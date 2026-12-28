@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RelayRouter Provider Console — 高保真交互原型 (复刻 ZeroRouter + 外接组透明下游)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            canvas: '#09090B',
+            surface: '#111113',
+            elevated: '#18181B',
+            borderSub: '#232327',
+            brand: '#E87A24',
+          },
+          fontFamily: {
+            serifDisplay: ['"Songti SC"', '"Noto Serif SC"', 'Georgia', 'serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { background: #09090B; color: #F4F4F5; font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif; }
+    .serif-title { font-family: "Songti SC", "Noto Serif SC", Georgia, serif; letter-spacing: -0.02em; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #27272A; border-radius: 9999px; }
+    .promo-glow { background: radial-gradient(circle at 50% 115%, rgba(232,122,36,0.42), rgba(20,20,22,0.95) 70%); }
+  </style>
+</head>
+<body class="min-h-screen flex bg-[#09090B] text-zinc-100 antialiased selection:bg-orange-500/30">
+
+  <!-- LEFT SIDEBAR -->
+  <aside class="w-60 shrink-0 border-r border-[#1F1F23] bg-[#0B0B0D] flex flex-col justify-between h-screen sticky top-0">
+    <div>
+      <!-- Brand -->
+      <div class="h-14 px-4 flex items-center justify-between">
+        <div class="flex items-center gap-2 font-semibold text-sm tracking-tight text-white">
+          <span class="w-6 h-6 rounded-md bg-gradient-to-br from-orange-500 to-amber-600 flex items-center justify-center text-xs font-bold text-black">R</span>
+          <span>relayrouter</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 font-normal">Provider</span>
+        </div>
+        <span class="text-[10px] px-1.5 py-0.5 rounded border border-orange-500/30 text-orange-400 bg-orange-500/10">原型</span>
+      </div>
+
+      <!-- Search -->
+      <div class="px-3 mb-3">
+        <button onclick="openCmdK()" class="w-full flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#141416] border border-[#232327] text-xs text-zinc-400 hover:border-zinc-600 transition">
+          <span class="flex items-center gap-2">🔍 搜索页面...</span>
+          <kbd class="mono text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">⌘K</kbd>
+        </button>
+      </div>
+
+      <!-- Main Nav -->
+      <nav class="px-2 space-y-0.5 text-[13px]" id="sidebar-nav">
+        <button data-page="overview" onclick="switchPage('overview')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900/80 transition">
+          <span>⊞</span><span>总览</span>
+        </button>
+        <button data-page="providers" onclick="switchPage('providers')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900/80 transition">
+          <span>🔑</span><span>接入账号</span>
+          <span class="ml-auto mono text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400">3</span>
+        </button>
+        <button data-page="earnings" onclick="switchPage('earnings')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900/80 transition">
+          <span>◎</span><span>收益</span>
+        </button>
+        <button data-page="payouts" onclick="switchPage('payouts')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900/80 transition">
+          <span>💳</span><span>提现</span>
+        </button>
+        <button data-page="agent" onclick="switchPage('agent')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900/80 transition">
+          <span>👥</span><span>代理分销</span>
+          <span class="ml-auto text-[10px] px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-300">级差</span>
+        </button>
+        <button data-page="proxies" onclick="switchPage('proxies')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900/80 transition">
+          <span>🌐</span><span>我的代理 IP</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Bottom Promo & Profile -->
+    <div class="p-3 space-y-3">
+      <div class="promo-glow rounded-xl border border-[#26262A] p-3.5 space-y-2">
+        <div class="w-7 h-7 rounded-lg bg-zinc-900/90 border border-zinc-700/60 flex items-center justify-center text-xs">📖</div>
+        <div>
+          <div class="text-xs font-semibold text-white">第一次出租账号？</div>
+          <div class="text-[11px] text-zinc-400 mt-0.5">从授权上号、选择外接下游到自动结算。</div>
+        </div>
+        <button onclick="openConnectModal('account')" class="w-full flex items-center justify-between text-[11px] font-medium text-orange-300 hover:text-orange-200 pt-1">
+          <span>立即接入体验</span><span>↗</span>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between px-2 py-2 rounded-lg hover:bg-zinc-900/80 cursor-pointer border-t border-[#1F1F23] pt-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-7 h-7 rounded-full bg-emerald-600/80 flex items-center justify-center text-xs font-semibold text-white">S</div>
+          <div>
+            <div class="text-xs font-medium text-zinc-100">supplier_demo</div>
+            <div class="text-[10px] text-zinc-500">工单 · 设置 · API</div>
+          </div>
+        </div>
+        <span class="text-zinc-500 text-xs">⌄</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN CONTENT -->
+  <div class="flex-1 flex flex-col min-w-0">
+    <!-- Top Utility Bar -->
+    <header class="h-14 px-8 flex items-center justify-end gap-2 sticky top-0 z-10 bg-[#09090B]/85 backdrop-blur border-b border-[#16161A]">
+      <div class="flex items-center gap-1 bg-[#111113] border border-[#232327] rounded-xl px-2 py-1 text-xs text-zinc-300">
+        <button onclick="toast('通知：Claude 外接下游 004 上调至 ¥2.20/刀；Codex 通道暂停接收')" class="relative px-2 py-1 rounded-lg hover:bg-zinc-800" title="通知中心">
+          🔔<span class="absolute -top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-orange-500 text-[9px] text-black font-bold flex items-center justify-center">2</span>
+        </button>
+        <button onclick="toast('产品更新：外接组现已支持透明查看并自选下游通道！')" class="px-2 py-1 rounded-lg hover:bg-zinc-800" title="产品更新">✨</button>
+        <span class="w-px h-3.5 bg-zinc-800 mx-0.5"></span>
+        <span class="px-2 py-1 text-zinc-400">参考汇率 <strong class="mono text-zinc-200">÷6.70</strong></span>
+      </div>
+    </header>
+
+    <main class="max-w-5xl w-full mx-auto px-8 py-8 flex-1">
+
+      <!-- ==================== PAGE: OVERVIEW ==================== -->
+      <section id="page-overview" class="page-section hidden space-y-6">
+        <div>
+          <div class="text-xs text-purple-400/90 font-medium mb-1">✦ 服务商工作台</div>
+          <h1 class="serif-title text-3xl font-semibold text-white">出租运营</h1>
+          <p class="text-xs text-zinc-400 mt-1.5">查看资源是否正在接单、Coding 组与外接组收益分布，以及最新的真实调用记录。</p>
+          <div class="mt-4 flex items-center gap-2.5">
+            <button onclick="switchPage('providers'); openConnectModal('account')" class="px-4 py-2 rounded-lg bg-[#E87A24] hover:bg-orange-500 text-xs font-semibold text-white transition">+ 接入账号</button>
+            <button onclick="switchPage('providers')" class="px-3.5 py-2 rounded-lg bg-[#141416] hover:bg-zinc-800 border border-[#26262A] text-xs text-zinc-200">管理账号</button>
+            <button onclick="switchPage('payouts')" class="px-3.5 py-2 rounded-lg bg-[#141416] hover:bg-zinc-800 border border-[#26262A] text-xs text-zinc-200">查看提现 ↗</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5">
+            <div class="flex items-center justify-between text-xs text-zinc-400"><span>可提现收益</span><span>💳</span></div>
+            <div class="mono text-2xl font-bold text-white mt-2">$186.40</div>
+            <div class="text-[11px] text-zinc-500 mt-1">约 ¥1,248.88 · 已结算随时可提</div>
+          </div>
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5">
+            <div class="flex items-center justify-between text-xs text-zinc-400"><span>运行资源</span><span>⚡</span></div>
+            <div class="mono text-2xl font-bold text-white mt-2">3 <span class="text-sm font-normal text-zinc-500">/ 3</span></div>
+            <div class="text-[11px] text-emerald-400 mt-1">● 全部资源状态正常（2 个启用外接组）</div>
+          </div>
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5">
+            <div class="flex items-center justify-between text-xs text-zinc-400"><span>累计收益</span><span>↗</span></div>
+            <div class="mono text-2xl font-bold text-white mt-2">$642.85</div>
+            <div class="text-[11px] text-zinc-500 mt-1">已完成打款 $420.00 · 冻结待解冻 $36.45</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="lg:col-span-2 bg-[#111113] border border-[#222226] rounded-xl p-5">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <h3 class="text-sm font-semibold text-white">近 7 天收益</h3>
+                <p class="text-[11px] text-zinc-500">按命中分组统计：Coding 组（80% 分成）+ 外接组（按所选下游单价）。</p>
+              </div>
+              <span class="mono text-xs text-emerald-400">+$214.60</span>
+            </div>
+            <div class="h-44 flex items-end gap-3 pt-4 px-2">
+              <div class="flex-1 flex flex-col items-center gap-1.5"><div class="w-full bg-orange-500/75 rounded-t" style="height:42%"></div><span class="mono text-[10px] text-zinc-500">12/22</span></div>
+              <div class="flex-1 flex flex-col items-center gap-1.5"><div class="w-full bg-orange-500/75 rounded-t" style="height:58%"></div><span class="mono text-[10px] text-zinc-500">12/23</span></div>
+              <div class="flex-1 flex flex-col items-center gap-1.5"><div class="w-full bg-orange-500/75 rounded-t" style="height:49%"></div><span class="mono text-[10px] text-zinc-500">12/24</span></div>
+              <div class="flex-1 flex flex-col items-center gap-1.5"><div class="w-full bg-orange-500/75 rounded-t" style="height:76%"></div><span class="mono text-[10px] text-zinc-500">12/25</span></div>
+              <div class="flex-1 flex flex-col items-center gap-1.5"><div class="w-full bg-orange-500/75 rounded-t" style="height:68%"></div><span class="mono text-[10px] text-zinc-500">12/26</span></div>
+              <div class="flex-1 flex flex-col items-center gap-1.5"><div class="w-full bg-orange-500/75 rounded-t" style="height:84%"></div><span class="mono text-[10px] text-zinc-500">12/27</span></div>
+              <div class="flex-1 flex flex-col items-center gap-1.5"><div class="w-full bg-orange-400 rounded-t" style="height:96%"></div><span class="mono text-[10px] text-zinc-200">今天</span></div>
+            </div>
+          </div>
+
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="w-7 h-7 rounded-lg bg-purple-500/15 text-purple-400 flex items-center justify-center text-xs font-bold">$</span>
+                <h3 class="text-sm font-semibold text-white">结算与分成结构</h3>
+              </div>
+              <p class="text-[11px] text-zinc-500 mt-1">按实际命中组别独立结算。</p>
+            </div>
+            <div class="my-4 space-y-2.5 text-xs">
+              <div class="p-3 rounded-lg bg-[#161619] border border-[#252529]">
+                <div class="flex justify-between"><span class="text-zinc-300 font-medium">Coding 组</span><span class="mono text-orange-400 font-bold">80% 分成</span></div>
+                <div class="text-[11px] text-zinc-500 mt-0.5">供给方 80% · 平台 20% · 温和防封</div>
+              </div>
+              <div class="p-3 rounded-lg bg-amber-500/5 border border-amber-500/25">
+                <div class="flex justify-between"><span class="text-amber-300 font-medium">外接组（自选下游）</span><span class="mono text-amber-300 font-bold">按选定下游价</span></div>
+                <div class="text-[11px] text-zinc-400 mt-0.5">透明展示各下游单价与车位，实时结算</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE: PROVIDERS (DEFAULT) ==================== -->
+      <section id="page-providers" class="page-section space-y-5">
+        <div>
+          <div class="text-xs text-zinc-400 mb-1">📄 账号托管</div>
+          <h1 class="serif-title text-3xl font-semibold text-white">认证账号管理</h1>
+          <p class="text-xs text-zinc-400 mt-1.5">管理账号、额度、模型可用性、外接下游绑定与启停状态。</p>
+
+          <!-- Action Bar -->
+          <div class="mt-4 inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#141416] border border-[#232327] text-xs">
+            <button onclick="openConnectModal('account')" class="px-3.5 py-1.5 rounded-lg bg-[#E87A24] hover:bg-orange-500 text-white font-semibold transition">+ 接入账号</button>
+            <button onclick="openConnectModal('api')" class="px-3.5 py-1.5 rounded-lg hover:bg-zinc-800 text-zinc-200 transition">☁ 接入 API 额度</button>
+            <button onclick="switchPage('proxies')" class="px-3.5 py-1.5 rounded-lg hover:bg-zinc-800 text-zinc-200 transition">🌐 我的代理 IP</button>
+            <button onclick="toast('已刷新全部账号额度与外接下游车位')" class="px-3 py-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition">↻ 刷新全部</button>
+          </div>
+        </div>
+
+        <!-- Amber Alert Banner -->
+        <div class="rounded-xl border border-amber-500/35 bg-amber-500/[0.07] px-4 py-3 text-xs">
+          <div class="flex items-start gap-2.5">
+            <span class="text-amber-400 mt-0.5">⚠</span>
+            <div>
+              <div class="font-semibold text-amber-300">GPT / Codex 通道当前已暂停接收新号</div>
+              <div class="text-amber-200/75 mt-0.5">当前 GPT / Codex 通道已暂停接收新的账号与渠道接入，存量账号状态完整保留，恢复开放将第一时间通知。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-view Tabs + Supply Demand Popover Trigger -->
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="inline-flex items-center gap-1 p-1 rounded-xl bg-[#141416] border border-[#232327] text-xs">
+            <button onclick="switchProviderView('accounts')" id="pv-btn-accounts" class="pv-tab px-3 py-1.5 rounded-lg bg-[#1F242D] text-sky-300 font-medium">📄 账号列表</button>
+            <button onclick="switchProviderView('health')" id="pv-btn-health" class="pv-tab px-3 py-1.5 rounded-lg text-zinc-400 hover:text-zinc-200">♡ 健康巡检</button>
+            <button onclick="switchProviderView('oauth')" id="pv-btn-oauth" class="pv-tab px-3 py-1.5 rounded-lg text-zinc-400 hover:text-zinc-200">🔑 OAuth 配置</button>
+          </div>
+
+          <div class="relative">
+            <button onclick="toggleDemandPopover()" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#141416] border border-[#26262A] hover:border-rose-500/40 text-xs text-zinc-200 transition">
+              <span class="text-rose-400">🔥</span>
+              <span>供需 · 3 类需求激增</span>
+              <span class="text-zinc-500">⌄</span>
+            </button>
+            <!-- Supply Demand Popover -->
+            <div id="demand-popover" class="hidden absolute left-0 mt-2 w-80 rounded-xl bg-[#141416] border border-[#2A2A2E] shadow-2xl p-4 z-30 space-y-2.5 text-xs">
+              <div class="flex items-center justify-between">
+                <span class="font-semibold text-white">账号供需参考</span>
+                <span class="text-[11px] text-zinc-500">单号最高日收益</span>
+              </div>
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#1A1A1E]">
+                  <span class="text-zinc-200">Claude Team Standard</span>
+                  <span class="mono text-emerald-400">还需 12 · $19/天</span>
+                </div>
+                <div class="flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#1A1A1E]">
+                  <span class="text-zinc-200">Claude Pro / Max</span>
+                  <span class="mono text-emerald-400">还需 35 · $4.8/天</span>
+                </div>
+                <div class="flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#1A1A1E]">
+                  <span class="text-zinc-200">Gemini Ultra / AG</span>
+                  <span class="mono text-emerald-400">还需 50 · $6.2/天</span>
+                </div>
+                <div class="flex items-center justify-between px-2.5 py-2 rounded-lg bg-[#1A1A1E] opacity-60">
+                  <span class="text-zinc-400">ChatGPT / Codex</span>
+                  <span class="text-amber-400">暂停接收</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB-VIEW 1: ACCOUNTS -->
+        <div id="pv-accounts" class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="flex items-center gap-3 text-zinc-400">
+              <span>☰ 共 <strong class="mono text-white">3</strong> 个</span>
+              <span class="text-emerald-400">● <strong class="mono">3</strong> 可服务</span>
+              <span class="text-purple-400">🛡 2 个已挂载透明外接下游</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <input placeholder="搜索账号、套餐或下游..." class="w-56 px-3 py-1.5 rounded-lg bg-[#141416] border border-[#232327] text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500" />
+            </div>
+          </div>
+
+          <!-- Account Cards -->
+          <div class="space-y-3">
+            <!-- Account 1 -->
+            <div class="bg-[#111113] border border-[#222226] hover:border-[#323238] rounded-xl p-4 transition">
+              <div class="flex flex-wrap items-start justify-between gap-4">
+                <div class="space-y-1.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2 py-0.5 rounded bg-orange-500/15 text-orange-300 text-[11px] font-semibold">Claude</span>
+                    <span class="font-semibold text-sm text-white">Claude-Team-01</span>
+                    <span class="mono text-xs text-zinc-500">team_a***@mail.com</span>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px]">● 可服务</span>
+                    <span class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[11px]">Fast · 并发 8</span>
+                  </div>
+                  <!-- Pool Groups & Selected External Downstreams -->
+                  <div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+                    <span class="px-2 py-0.5 rounded-md bg-[#1C212B] text-sky-300 border border-sky-500/20">Coding 组 · 分成 80%</span>
+                    <span class="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                      ⚡ 外接组 · 已选 2 个下游：<strong>004 Claude池 (¥2.20/刀)</strong> → <strong>G1 网关 (¥2.05/刀)</strong>
+                    </span>
+                    <span class="text-zinc-500">· 满额/风控自动降级回 Coding 组</span>
+                  </div>
+                </div>
+                <div class="text-right mono">
+                  <div class="text-sm font-bold text-emerald-400">今日 +¥48.60</div>
+                  <div class="text-[11px] text-zinc-500">累计 $142.30 · 5h余 74%</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Account 2 -->
+            <div class="bg-[#111113] border border-[#222226] hover:border-[#323238] rounded-xl p-4 transition">
+              <div class="flex flex-wrap items-start justify-between gap-4">
+                <div class="space-y-1.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[11px] font-semibold">Gemini</span>
+                    <span class="font-semibold text-sm text-white">AG-Ultra-US-02</span>
+                    <span class="mono text-xs text-zinc-500">1//0g***9xQa</span>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px]">● 可服务</span>
+                    <span class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[11px]">并发 16 · 美洲代理</span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+                    <span class="px-2 py-0.5 rounded-md bg-[#1C212B] text-sky-300 border border-sky-500/20">Coding 组 · 分成 80%</span>
+                    <span class="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                      ⚡ 外接组 · 已选 1 个下游：<strong>G1 AG专池 (¥1.75/刀)</strong>
+                    </span>
+                  </div>
+                </div>
+                <div class="text-right mono">
+                  <div class="text-sm font-bold text-emerald-400">今日 +¥31.20</div>
+                  <div class="text-[11px] text-zinc-500">累计 $88.50 · 代理健康</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Account 3 (API Quota) -->
+            <div class="bg-[#111113] border border-[#222226] hover:border-[#323238] rounded-xl p-4 transition">
+              <div class="flex flex-wrap items-start justify-between gap-4">
+                <div class="space-y-1.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[11px] font-semibold">API 额度</span>
+                    <span class="font-semibold text-sm text-white">Anthropic-Tier4-Key</span>
+                    <span class="mono text-xs text-zinc-500">sk-ant-***98f2</span>
+                    <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px]">● 可服务</span>
+                    <span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 text-[11px]">🛡 轻反代虚拟Key隔离</span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+                    <span class="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                      ⚡ 外接组 · 已选下游：<strong>LK999 官Key门户 (¥5.10/刀 · T+1)</strong>
+                    </span>
+                  </div>
+                </div>
+                <div class="text-right mono">
+                  <div class="text-sm font-bold text-emerald-400">今日 +¥112.40</div>
+                  <div class="text-[11px] text-zinc-500">累计 $212.00 · 网关自计量</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB-VIEW 2: HEALTH -->
+        <div id="pv-health" class="hidden space-y-4">
+          <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div class="bg-[#111113] border border-[#222226] rounded-xl p-4"><div class="text-[11px] text-zinc-400">巡检账号</div><div class="mono text-xl font-bold mt-1">3</div></div>
+            <div class="bg-[#111113] border border-[#222226] rounded-xl p-4"><div class="text-[11px] text-zinc-400">健康可用</div><div class="mono text-xl font-bold text-emerald-400 mt-1">3</div></div>
+            <div class="bg-[#111113] border border-[#222226] rounded-xl p-4"><div class="text-[11px] text-zinc-400">需要处理</div><div class="mono text-xl font-bold text-amber-400 mt-1">0</div></div>
+            <div class="bg-[#111113] border border-[#222226] rounded-xl p-4"><div class="text-[11px] text-zinc-400">账号封禁</div><div class="mono text-xl font-bold text-rose-400 mt-1">0</div></div>
+            <div class="bg-[#111113] border border-[#222226] rounded-xl p-4"><div class="text-[11px] text-zinc-400">授权异常</div><div class="mono text-xl font-bold text-zinc-400 mt-1">0</div></div>
+          </div>
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5 flex items-center justify-between">
+            <div>
+              <div class="text-sm font-semibold text-white">巡检结果：当前全部账号与下游链路正常</div>
+              <div class="text-xs text-zinc-500 mt-0.5">后台每 10 分钟自动巡检账号存活、剩余额度窗口与外接下游响应状态。</div>
+            </div>
+            <button onclick="toast('已完成一轮即时健康巡检：3/3 健康可用')" class="px-3.5 py-1.5 rounded-lg bg-[#1A1A1E] border border-[#2A2A2E] hover:border-zinc-500 text-xs text-zinc-200">立即巡检</button>
+          </div>
+        </div>
+
+        <!-- SUB-VIEW 3: OAUTH -->
+        <div id="pv-oauth" class="hidden space-y-4">
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-sm font-semibold text-white">连接或重新授权</div>
+              <div class="text-xs text-zinc-500 mt-0.5">支持官方 OAuth / Device Code、SessionKey、Refresh Token 批量导入与失效重授权追踪。</div>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="openConnectModal('account')" class="px-3.5 py-1.5 rounded-lg bg-[#E87A24] text-xs font-semibold text-white">接入账号</button>
+              <button onclick="toast('检查完毕：暂无授权失效账号')" class="px-3.5 py-1.5 rounded-lg bg-[#1A1A1E] border border-[#2A2A2E] text-xs text-zinc-200">检查失效账号</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE: EARNINGS ==================== -->
+      <section id="page-earnings" class="page-section hidden space-y-5">
+        <div>
+          <div class="text-xs text-zinc-400 mb-1">◎ 收益中心</div>
+          <h1 class="serif-title text-3xl font-semibold text-white">收益</h1>
+          <p class="text-xs text-zinc-400 mt-1">查看 Coding 组与各外接下游的真实请求计量、Token 消耗与资金账本。</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5"><div class="text-xs text-zinc-400">可提现 (USD)</div><div class="mono text-2xl font-bold text-emerald-400 mt-1.5">$186.40</div></div>
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5"><div class="text-xs text-zinc-400">已打款 (USD)</div><div class="mono text-2xl font-bold text-white mt-1.5">$420.00</div></div>
+          <div class="bg-[#111113] border border-[#222226] rounded-xl p-5"><div class="text-xs text-zinc-400">近 30 天总 Token</div><div class="mono text-2xl font-bold text-orange-300 mt-1.5">48.2M</div><div class="text-[11px] text-zinc-500 mt-1">输入 34.1M / 输出 6.8M / 缓存 7.3M</div></div>
+        </div>
+        <div class="bg-[#111113] border border-[#222226] rounded-xl p-5">
+          <div class="text-sm font-semibold text-white mb-3">资金账本明细（按命中组与外接下游独立记账）</div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-zinc-500 border-b border-[#222226]">
+                <tr><th class="py-2 pr-3">时间</th><th class="py-2 pr-3">账号</th><th class="py-2 pr-3">命中分组 / 下游</th><th class="py-2 pr-3">消耗($)</th><th class="py-2 pr-3">结算单价</th><th class="py-2 text-right">到手收益</th></tr>
+              </thead>
+              <tbody class="divide-y divide-[#1C1C20]">
+                <tr><td class="py-2.5 pr-3 mono text-zinc-500">15:10</td><td class="py-2.5 pr-3 text-zinc-200">Claude-Team-01</td><td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300">外接组 · 004 Claude池</span></td><td class="py-2.5 pr-3 mono">$8.40</td><td class="py-2.5 pr-3 mono">¥2.20/刀</td><td class="py-2.5 text-right mono text-emerald-400">+¥18.48</td></tr>
+                <tr><td class="py-2.5 pr-3 mono text-zinc-500">14:42</td><td class="py-2.5 pr-3 text-zinc-200">Anthropic-Tier4-Key</td><td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300">外接组 · LK999 门户</span></td><td class="py-2.5 pr-3 mono">$12.00</td><td class="py-2.5 pr-3 mono">¥5.10/刀</td><td class="py-2.5 text-right mono text-emerald-400">+¥61.20</td></tr>
+                <tr><td class="py-2.5 pr-3 mono text-zinc-500">13:55</td><td class="py-2.5 pr-3 text-zinc-200">Claude-Team-01</td><td class="py-2.5 pr-3"><span class="px-2 py-0.5 rounded bg-sky-500/10 text-sky-300">Coding 组 · 平台自营</span></td><td class="py-2.5 pr-3 mono">$4.50</td><td class="py-2.5 pr-3 mono">80% 分成</td><td class="py-2.5 text-right mono text-emerald-400">+$3.60</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE: PAYOUTS ==================== -->
+      <section id="page-payouts" class="page-section hidden space-y-5">
+        <div>
+          <div class="text-xs text-zinc-400 mb-1">💳 自动结算</div>
+          <h1 class="serif-title text-3xl font-semibold text-white">提现</h1>
+          <p class="text-xs text-zinc-400 mt-1">支持 Base USDC 链上自动打款（最低 0.01 USDC，1–3 分钟到账）及 USDT-TRC20 / 支付宝人工打款。</p>
+        </div>
+        <div class="bg-[#111113] border border-[#222226] rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div class="text-sm font-semibold text-white">收款钱包 / 账户</div>
+            <div class="text-xs text-zinc-400 mt-1">网络：Base USDC / TRC20 USDT / 支付宝 · 当前可提现 <strong class="mono text-emerald-400">$186.40</strong></div>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="toast('弹窗：绑定 Base 钱包 / TRC20 地址')" class="px-4 py-2 rounded-lg bg-[#E87A24] hover:bg-orange-500 text-xs font-semibold text-white">绑定收款钱包</button>
+            <button onclick="toast('已提交提现申请')" class="px-4 py-2 rounded-lg bg-[#1A1A1E] border border-[#2A2A2E] text-xs text-zinc-200">立即提现</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE: AGENT ==================== -->
+      <section id="page-agent" class="page-section hidden space-y-5">
+        <div>
+          <div class="text-xs text-orange-400 mb-1">👥 代理分销</div>
+          <h1 class="serif-title text-3xl font-semibold text-white">代理与级差定价</h1>
+          <p class="text-xs text-zinc-400 mt-1">邀请下级供货商入驻，针对每个平台与外接下游设置级差单价（硬校验防穿仓），自动按跑量实时拆账。</p>
+        </div>
+        <div class="bg-[#111113] border border-[#222226] rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-xs text-zinc-400">我的专属邀请码</div>
+            <div class="mono text-xl font-bold text-orange-400 mt-1">AGENT888</div>
+          </div>
+          <button onclick="toast('邀请链接已复制')" class="px-4 py-2 rounded-lg bg-[#1A1A1E] border border-[#2A2A2E] text-xs text-zinc-200">复制邀请链接</button>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE: PROXIES ==================== -->
+      <section id="page-proxies" class="page-section hidden space-y-5">
+        <div>
+          <div class="text-xs text-zinc-400 mb-1">🌐 出口代理</div>
+          <h1 class="serif-title text-3xl font-semibold text-white">我的代理 IP</h1>
+          <p class="text-xs text-zinc-400 mt-1">单框自动识别 host:port:user:pass / socks5 / http，加密存储并定时探活，异常自动迁移。</p>
+        </div>
+        <div class="bg-[#111113] border border-[#222226] rounded-xl p-5 text-xs text-zinc-400">
+          已配置 2 个健康出口代理（美西 HTTP、日本 SOCKS5），支持为 004 号池自动匹配 HTTP/HTTPS 出口。
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ==================== MODAL: 接入供给账号 (核心差异化原型) ==================== -->
+  <div id="connect-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-[#111113] border border-[#26262A] shadow-2xl overflow-hidden">
+      <!-- Modal Header -->
+      <div class="px-6 py-4 border-b border-[#222226] flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2 text-sm font-semibold text-white">
+          <span>接入供给账号</span>
+          <span class="text-zinc-500 text-xs">ⓘ</span>
+        </div>
+        <button onclick="closeConnectModal()" class="text-zinc-400 hover:text-white text-lg leading-none">×</button>
+      </div>
+
+      <!-- Modal Top Mode Switch -->
+      <div class="px-6 pt-4 shrink-0">
+        <div class="grid grid-cols-2 p-1 rounded-xl bg-[#18181B] border border-[#252529] text-xs">
+          <button id="mtab-account" onclick="switchModalTab('account')" class="py-2 rounded-lg bg-[#27272B] text-white font-medium">+ 账号（订阅 / OAuth / RT / SK）</button>
+          <button id="mtab-api" onclick="switchModalTab('api')" class="py-2 rounded-lg text-zinc-400 hover:text-zinc-200">☁ API 额度（官 Key / 云 IAM）</button>
+        </div>
+      </div>
+
+      <!-- Modal Scrollable Body -->
+      <div class="px-6 py-4 overflow-y-auto space-y-5 flex-1 text-xs">
+
+        <!-- TAB 1: ACCOUNT -->
+        <div id="modal-body-account" class="space-y-5">
+          <!-- Name -->
+          <div>
+            <label class="block text-zinc-400 mb-1.5">账号名称（可选）</label>
+            <input placeholder="自动生成：Account 4" class="w-full px-3.5 py-2.5 rounded-xl bg-[#18181B] border border-[#26262A] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500" />
+          </div>
+
+          <!-- Access Method -->
+          <div>
+            <label class="block text-zinc-400 mb-1.5">接入方式</label>
+            <div class="inline-flex gap-2">
+              <button onclick="setMethod('oauth')" id="meth-oauth" class="px-3.5 py-1.5 rounded-lg bg-[#27272B] border border-zinc-500 text-white font-medium">授权登录</button>
+              <button onclick="setMethod('import')" id="meth-import" class="px-3.5 py-1.5 rounded-lg bg-[#18181B] border border-[#26262A] text-zinc-400">导入凭证 (RT / SessionKey)</button>
+            </div>
+            <div id="import-box" class="hidden mt-2.5">
+              <textarea rows="2" placeholder="每行一条：邮箱----sk-ant-... 或 1//0g... Refresh Token" class="w-full px-3 py-2 rounded-xl bg-[#18181B] border border-[#26262A] mono text-zinc-200 placeholder:text-zinc-500"></textarea>
+            </div>
+          </div>
+
+          <!-- Platform -->
+          <div>
+            <label class="block text-zinc-400 mb-1.5">平台与计划</label>
+            <div class="flex flex-wrap gap-2" id="platform-btns">
+              <button onclick="selectPlatform('claude')" data-p="claude" class="p-btn px-3.5 py-2 rounded-xl bg-[#18181B] border border-orange-500/60 text-white font-medium">Claude</button>
+              <button onclick="selectPlatform('codex')" data-p="codex" class="p-btn relative px-3.5 py-2 rounded-xl bg-[#18181B] border border-[#26262A] text-zinc-500 cursor-not-allowed" disabled>
+                Codex <span class="ml-1 text-[9px] px-1 py-0.5 rounded bg-amber-500/20 text-amber-300">暂停接收</span>
+              </button>
+              <button onclick="selectPlatform('gemini')" data-p="gemini" class="p-btn px-3.5 py-2 rounded-xl bg-[#18181B] border border-[#26262A] text-zinc-300">Gemini</button>
+              <button onclick="selectPlatform('grok')" data-p="grok" class="p-btn px-3.5 py-2 rounded-xl bg-[#18181B] border border-[#26262A] text-zinc-300">Grok</button>
+              <button onclick="selectPlatform('kimi')" data-p="kimi" class="p-btn px-3.5 py-2 rounded-xl bg-[#18181B] border border-[#26262A] text-zinc-300">Kimi</button>
+            </div>
+            <div class="mt-2 px-3 py-2 rounded-lg bg-[#161619] border border-[#222226] text-[11px] text-zinc-400">
+              账号套餐类型会在授权/导入后自动识别，无需手动选择。
+            </div>
+          </div>
+
+          <!-- POOL GROUPS (CORE DIFFERENTIATOR) -->
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <label class="text-zinc-300 font-medium">号池分组（可多选，按命中组与下游独立给价）</label>
+              <span class="text-[11px] text-amber-300">★ 外接组支持透明自选下游</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <!-- Coding Group -->
+              <label class="cursor-pointer rounded-xl p-3.5 bg-[#16181D] border border-sky-500/40 space-y-1.5 block">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <input type="checkbox" checked class="accent-sky-500" />
+                    <span class="font-semibold text-white">&lt;/&gt; Coding 组</span>
+                  </div>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">默认</span>
+                </div>
+                <div class="text-emerald-400 font-medium">默认结算（分成 80%）</div>
+                <div class="text-[11px] text-zinc-400">承接原生 CLI / IDE 开发会话流量，风控温和、账号稳定性高。</div>
+              </label>
+
+              <!-- External Group -->
+              <label class="cursor-pointer rounded-xl p-3.5 bg-amber-500/[0.06] border border-amber-500/50 space-y-1.5 block">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <input id="chk-external" type="checkbox" checked onchange="toggleExternalList()" class="accent-amber-500" />
+                    <span class="font-semibold text-amber-200">⚡ 外接组</span>
+                  </div>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">高价自选下游</span>
+                </div>
+                <div class="mono text-amber-300 font-semibold" id="ext-price-range">最高 ¥2.20 / $1（≈ 0.328 U）</div>
+                <div class="flex gap-1.5 text-[10px]">
+                  <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">允许外接</span>
+                  <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">透明选下游</span>
+                  <span class="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">可自动降级</span>
+                </div>
+              </label>
+            </div>
+
+            <!-- TRANSPARENT DOWNSTREAM SELECTOR (OUR KEY DIFFERENTIATOR) -->
+            <div id="external-downstreams-box" class="rounded-xl border border-amber-500/35 bg-[#151310] p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div class="text-xs font-semibold text-amber-200">可外接下游通道清单（勾选即授权路由，按勾选优先级/最高价自动分配）</div>
+                  <div class="text-[11px] text-zinc-400 mt-0.5">额度与并发全局共享；哪个下游有量跑哪个，严格按命中下游的实时到手价结算。</div>
+                </div>
+                <label class="inline-flex items-center gap-1.5 text-[11px] text-amber-300 cursor-pointer">
+                  <input type="checkbox" checked class="accent-amber-500" /> 满额/风控自动降级回 Coding 组
+                </label>
+              </div>
+
+              <div id="downstream-cards" class="space-y-2">
+                <!-- Populated dynamically by JS based on selected platform -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Tier / Concurrency -->
+          <div class="space-y-2">
+            <label class="block text-zinc-400">档位与并发</label>
+            <div class="grid grid-cols-2 gap-3">
+              <div class="rounded-xl p-3 bg-[#18181B] border border-[#26262A]">
+                <div class="font-medium text-zinc-200">普通</div>
+                <div class="text-[11px] text-zinc-500 mt-1">并发 4 · 普通权重，在速刷账号之后分配</div>
+              </div>
+              <div class="rounded-xl p-3 bg-[#1C212B] border border-sky-500/50">
+                <div class="font-medium text-white">Fast（默认）</div>
+                <div class="text-[11px] text-sky-200/75 mt-1">并发 8 · 优先分配请求，权重更高</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Protection & Proxy -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="rounded-xl p-3 bg-[#161619] border border-[#222226] space-y-2">
+              <div class="text-zinc-300 font-medium">剩余额度停止比例（保护账号）</div>
+              <div class="grid grid-cols-2 gap-2">
+                <input placeholder="5h 剩余 % (如 10)" class="px-2.5 py-1.5 rounded-lg bg-[#111113] border border-[#26262A] mono text-zinc-200" />
+                <input placeholder="7d 剩余 % (如 15)" class="px-2.5 py-1.5 rounded-lg bg-[#111113] border border-[#26262A] mono text-zinc-200" />
+              </div>
+            </div>
+            <div class="rounded-xl p-3 bg-[#161619] border border-[#222226] space-y-2">
+              <div class="text-zinc-300 font-medium">首选出口区域</div>
+              <div class="flex gap-1.5">
+                <span class="px-2.5 py-1 rounded-lg bg-zinc-800 text-white">亚太</span>
+                <span class="px-2.5 py-1 rounded-lg bg-[#111113] border border-[#26262A] text-zinc-400">美洲</span>
+                <span class="px-2.5 py-1 rounded-lg bg-[#111113] border border-[#26262A] text-zinc-400">自有代理</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: API QUOTA -->
+        <div id="modal-body-api" class="hidden space-y-4">
+          <div class="text-zinc-400">选择服务商并填入 API Key / 云 IAM 凭证即可接入，同时支持选择外接下游（轻反代虚拟 Key 隔离，不暴露原 Key）。</div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-zinc-400 mb-1.5">服务商</label>
+              <select class="w-full px-3 py-2.5 rounded-xl bg-[#18181B] border border-[#26262A] text-zinc-100">
+                <option>Anthropic 官方 API Key（外接最高 ¥5.10/刀）</option>
+                <option>OpenAI 官方 API Key（外接最高 ¥3.45/刀）</option>
+                <option>Amazon Bedrock（官方价 45%–80%）</option>
+                <option>Google Vertex ADC JSON（外接最高 ¥3.36/刀）</option>
+                <option>DeepSeek 官方（官方价 20%）</option>
+                <option>阿里云百炼（官方价 50%）</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-zinc-400 mb-1.5">账号名称（可选）</label>
+              <input placeholder="例如：Anthropic-Tier4-01" class="w-full px-3 py-2.5 rounded-xl bg-[#18181B] border border-[#26262A] text-zinc-100" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-zinc-400 mb-1.5">API Key / ADC JSON</label>
+            <input placeholder="sk-ant-api03-... 或 sk-proj-..." class="w-full px-3 py-2.5 rounded-xl bg-[#18181B] border border-[#26262A] mono text-zinc-100" />
+          </div>
+          <div class="rounded-xl border border-amber-500/35 bg-[#151310] p-3.5 space-y-2">
+            <div class="font-semibold text-amber-200">可选外接下游（轻反代隔离 · 防上游吃量）</div>
+            <label class="flex items-center justify-between p-2.5 rounded-lg bg-[#1A1814] border border-amber-500/30 cursor-pointer">
+              <div class="flex items-center gap-2"><input type="checkbox" checked class="accent-amber-500" /><span class="text-white font-medium">LK999 官Key门户</span><span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">余 88 位 · T+1</span></div>
+              <span class="mono text-amber-300 font-bold">¥5.10/刀 (0.76U)</span>
+            </label>
+            <label class="flex items-center justify-between p-2.5 rounded-lg bg-[#1A1814] border border-[#26262A] cursor-pointer">
+              <div class="flex items-center gap-2"><input type="checkbox" checked class="accent-amber-500" /><span class="text-white font-medium">自营大厂直连池</span><span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">低风控 · T+1</span></div>
+              <span class="mono text-emerald-400 font-bold">¥5.35/刀 (0.80U)</span>
+            </label>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-6 py-4 border-t border-[#222226] flex items-center justify-end gap-2.5 shrink-0 bg-[#0E0E10]">
+        <button onclick="closeConnectModal()" class="px-4 py-2 rounded-lg text-xs text-zinc-400 hover:text-white">取消</button>
+        <button onclick="closeConnectModal(); toast('原型演示：已创建供给账号并绑定所选外接下游！')" class="px-4 py-2 rounded-lg bg-[#E87A24] hover:bg-orange-500 text-xs font-semibold text-white">🛡 开始官方授权并挂载所选下游</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2.5 rounded-xl bg-[#18181B] border border-orange-500/40 text-xs text-zinc-100 shadow-2xl"></div>
+
+  <script>
+    const DOWNSTREAMS = {
+      claude: [
+        { name: '004 Claude 跑付号池', price: '¥2.20 / $1', usd: '≈ 0.328 U', slots: '余 1,678 位', settle: 'T+1 结算', risk: '中风险 · 仅 HTTP 代理', tag: '热收', checked: true },
+        { name: 'G1 聚合外接网关', price: '¥2.05 / $1', usd: '≈ 0.306 U', slots: '余 142 位', settle: 'T+1 结算', risk: '低风险 · 独占代理', tag: '稳定', checked: true },
+        { name: '自营 B 端直连池（预留）', price: '¥2.40 / $1', usd: '≈ 0.358 U', slots: '即将开放', settle: '实时结算', risk: '低风险 · 官方大厂', tag: '白名单', checked: false, disabled: true },
+      ],
+      gemini: [
+        { name: 'G1 AG / Gemini 专池', price: '¥1.75 / $1', usd: '≈ 0.261 U', slots: '余 265 位', settle: 'T+1 结算', risk: '支持直连 / CLI / CLI2', tag: '急收', checked: true },
+        { name: '星云多模型外接台', price: '¥1.68 / $1', usd: '≈ 0.251 U', slots: '余 90 位', settle: 'T+2 结算', risk: '中风险 · 并发友好', tag: '备选', checked: false },
+      ],
+      grok: [
+        { name: '当前仅支持 Coding 组（80% 分成），暂无外接下游', price: '-', usd: '', slots: '', settle: '', risk: '', tag: '', empty: true }
+      ],
+      kimi: [
+        { name: '当前仅支持 Coding 组（80% 分成），暂无外接下游', price: '-', usd: '', slots: '', settle: '', risk: '', tag: '', empty: true }
+      ]
+    };
+
+    function renderDownstreams(platform) {
+      const box = document.getElementById('downstream-cards');
+      const items = DOWNSTREAMS[platform] || [];
+      box.innerHTML = items.map((d, idx) => {
+        if (d.empty) return `<div class="text-[11px] text-zinc-500 py-2 text-center">${d.name}</div>`;
+        return `
+          <label class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#1A1815] border ${d.checked ? 'border-amber-500/40' : 'border-[#26262A]'} ${d.disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:border-amber-500/60'} transition">
+            <div class="flex items-start gap-2.5">
+              <input type="checkbox" ${d.checked ? 'checked' : ''} ${d.disabled ? 'disabled' : ''} class="mt-0.5 accent-amber-500" />
+              <div>
+                <div class="flex items-center gap-1.5">
+                  <span class="font-semibold text-zinc-100">${d.name}</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">${d.slots}</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">${d.settle}</span>
+                </div>
+                <div class="text-[11px] text-zinc-400 mt-0.5">${d.risk} · 优先级 #${idx + 1}</div>
+              </div>
+            </div>
+            <div class="text-right mono">
+              <div class="font-bold text-amber-300">${d.price}</div>
+              <div class="text-[10px] text-zinc-400">${d.usd}</div>
+            </div>
+          </label>`;
+      }).join('');
+      const range = document.getElementById('ext-price-range');
+      if (platform === 'claude') range.textContent = '最高 ¥2.20 / $1（≈ 0.328 U）';
+      else if (platform === 'gemini') range.textContent = '最高 ¥1.75 / $1（≈ 0.261 U）';
+      else range.textContent = '暂无外接下游';
+    }
+
+    function selectPlatform(p) {
+      document.querySelectorAll('.p-btn').forEach(b => {
+        if (b.dataset.p === p) { b.classList.add('border-orange-500/60', 'text-white', 'font-medium'); b.classList.remove('border-[#26262A]', 'text-zinc-300'); }
+        else if (!b.disabled) { b.classList.remove('border-orange-500/60', 'text-white', 'font-medium'); b.classList.add('border-[#26262A]', 'text-zinc-300'); }
+      });
+      renderDownstreams(p);
+    }
+
+    function toggleExternalList() {
+      const checked = document.getElementById('chk-external').checked;
+      document.getElementById('external-downstreams-box').classList.toggle('hidden', !checked);
+    }
+
+    function switchPage(id) {
+      document.querySelectorAll('.page-section').forEach(s => s.classList.add('hidden'));
+      document.getElementById('page-' + id)?.classList.remove('hidden');
+      document.querySelectorAll('.nav-btn').forEach(b => {
+        if (b.dataset.page === id) { b.classList.add('bg-[#1B1B1F]', 'text-white', 'font-medium'); b.classList.remove('text-zinc-400'); }
+        else { b.classList.remove('bg-[#1B1B1F]', 'text-white', 'font-medium'); b.classList.add('text-zinc-400'); }
+      });
+    }
+
+    function switchProviderView(v) {
+      ['accounts', 'health', 'oauth'].forEach(k => {
+        document.getElementById('pv-' + k).classList.toggle('hidden', k !== v);
+        const btn = document.getElementById('pv-btn-' + k);
+        if (k === v) { btn.className = 'pv-tab px-3 py-1.5 rounded-lg bg-[#1F242D] text-sky-300 font-medium'; }
+        else { btn.className = 'pv-tab px-3 py-1.5 rounded-lg text-zinc-400 hover:text-zinc-200'; }
+      });
+    }
+
+    function openConnectModal(tab) {
+      document.getElementById('connect-modal').classList.remove('hidden');
+      document.getElementById('connect-modal').classList.add('flex');
+      switchModalTab(tab || 'account');
+    }
+
+    function closeConnectModal() {
+      document.getElementById('connect-modal').classList.add('hidden');
+      document.getElementById('connect-modal').classList.remove('flex');
+    }
+
+    function switchModalTab(tab) {
+      const isAcc = tab === 'account';
+      document.getElementById('modal-body-account').classList.toggle('hidden', !isAcc);
+      document.getElementById('modal-body-api').classList.toggle('hidden', isAcc);
+      document.getElementById('mtab-account').className = isAcc ? 'py-2 rounded-lg bg-[#27272B] text-white font-medium' : 'py-2 rounded-lg text-zinc-400 hover:text-zinc-200';
+      document.getElementById('mtab-api').className = !isAcc ? 'py-2 rounded-lg bg-[#27272B] text-white font-medium' : 'py-2 rounded-lg text-zinc-400 hover:text-zinc-200';
+    }
+
+    function setMethod(m) {
+      const isOauth = m === 'oauth';
+      document.getElementById('import-box').classList.toggle('hidden', isOauth);
+      document.getElementById('meth-oauth').className = isOauth ? 'px-3.5 py-1.5 rounded-lg bg-[#27272B] border border-zinc-500 text-white font-medium' : 'px-3.5 py-1.5 rounded-lg bg-[#18181B] border border-[#26262A] text-zinc-400';
+      document.getElementById('meth-import').className = !isOauth ? 'px-3.5 py-1.5 rounded-lg bg-[#27272B] border border-zinc-500 text-white font-medium' : 'px-3.5 py-1.5 rounded-lg bg-[#18181B] border border-[#26262A] text-zinc-400';
+    }
+
+    function toggleDemandPopover() {
+      document.getElementById('demand-popover').classList.toggle('hidden');
+    }
+
+    function openCmdK() { toast('快捷跳转：总览 / 接入账号 / 收益 / 提现 / 代理分销 / 我的代理 IP'); }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(window._t);
+      window._t = setTimeout(() => el.classList.add('hidden'), 3200);
+    }
+
+    // Init
+    switchPage('providers');
+    renderDownstreams('claude');
+  </script>
+</body>
+</html>
